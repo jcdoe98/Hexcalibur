@@ -46,6 +46,7 @@ struct soa_battle {
     int started, quit, opened[4];
     char map_name[13];
     int ended, retreated;
+    int asked;                   /* 8940h: times the computer offered to quit */
 };
 
 static int imin(int a, int b) { return a < b ? a : b; }
@@ -225,9 +226,12 @@ static void place_random(soa_battle *b, bunit *u, int x0, int y0)
         int off = clampi((stat(b, u, 2) + 5) / 3, 0, 4);
         if ((rnd(b) < 0.5 && y0 <= 14) || y0 <= 9) y = y0 - off + 4;
         else y = off + y0;
-        y = clampi(y, 1, BM - 1);
+        y = clampi(y, 1, BM - 2);                   /* 1 .. MapMaxY - 1 */
+        /* 24DFh: SIDE() of an empty hex reads roster entry 0, which is side 0, so to
+           sides 1 and 3 an empty hex looks like an enemy and all three tries are used */
         int hs = hex_side(b, x, y);
-        if (hs < 0 || ally(hs, u->side)) break;
+        if (hs < 0) hs = 0;
+        if (ally(hs, u->side)) break;
     }
     u->x = x; u->y = y; u->placed = 1;
 }
@@ -271,12 +275,27 @@ static void leadership(soa_battle *b, bunit *c)
     }
 }
 
+/* 24E7h: at the end of a side's turn, every unit of the side, hex by hex (column by
+   column), recovers; each leader (type 1-39) inspires its neighbours as soon as it has
+   recovered itself, so units met later in the sweep get the bonus before their own
+   recovery. */
+static void recover_unit(soa_battle *b, bunit *u, int boost);
 static void recover_side(soa_battle *b, int side)
 {
     int boost = b->bless[side] + b->prayer[side];
-    for (int i = 0; i < b->nu; i++) {
-        bunit *u = &b->u[i];
-        if (!u->alive || !u->placed || u->side != side) continue;
+    for (int x = 0; x < BM; x++)
+        for (int y = 0; y < BM; y++)
+            for (int i = 0; i < b->nu; i++) {
+                bunit *u = &b->u[i];
+                if (!u->alive || !u->placed || u->side != side || u->x != x || u->y != y) continue;
+                recover_unit(b, u, boost);
+                if (u->type <= 39) leadership(b, u);
+            }
+}
+
+static void recover_unit(soa_battle *b, bunit *u, int boost)
+{
+    {
         if (stat(b, u, 17) > 0) u->hits = imin(stat(b, u, 1), u->hits + stat(b, u, 17));
         int mv = imax(1, stat(b, u, 5));
         u->stamina = imin(100, soa_cint(u->moves * 20.0 / mv) + u->stamina);
@@ -289,9 +308,6 @@ static void recover_side(soa_battle *b, int side)
         }
         u->moves = soa_cint(imin(100, u->stamina + 25) * (double)stat(b, u, 5) / 100);
     }
-    for (int i = 0; i < b->nu; i++)
-        if (b->u[i].alive && b->u[i].placed && b->u[i].side == side && b->u[i].type <= 39)
-            leadership(b, &b->u[i]);
 }
 
 /* 2ACFh: victory points for every side */
@@ -1056,12 +1072,15 @@ static void ai_group(soa_battle *b, group *g)
 
 static void ai_side(soa_battle *b, int side)
 {
-    int order = (int)(rnd(b) * 4);   /* 335Ch: four sweep orders */
-    for (int pass = 0; pass < 2; pass++)
+    /* 335Ch: outward from the centre (12, 12), one quarter at a time: SE, SW, NW, NE;
+       each hex gets two visits in a row, so two groups can leave it */
+    for (int q = 0; q < 4; q++)
         for (int yy = 0; yy < BM; yy++)
-            for (int xx = 0; xx < BM; xx++) {
-                int x = (order & 1) ? BM - 1 - xx : xx;
-                int y = (order & 2) ? BM - 1 - yy : yy;
+            for (int xx = 0; xx < BM; xx++)
+                for (int pass = 0; pass < 2; pass++) {
+                int y = q < 2 ? 12 + yy : 11 - yy;
+                int x = (q == 0 || q == 3) ? 12 + xx : 11 - xx;
+                if (x < 0 || y < 0 || x >= BM || y >= BM) continue;
                 /* 346Eh: a group = units of this side in the hex sharing field 2, with moves */
                 group g; g.n = 0; g.x = x; g.y = y; g.side = side;
                 int key = -9999, sp = 0;
@@ -1183,14 +1202,39 @@ static void check_end(soa_battle *b)
     if (b->turn > 24) b->ended = 1;
 }
 
-/* the computer quits when an alliance is down to 10% after the quit turn (3171h, simplified) */
+static void retreat_side(soa_battle *b, int s);
+static int pct_effective(const soa_battle *b, int s1, int s2);
+static int soa_battle_side_score(const soa_battle *b, int s);
+
+/* 3098h-335Bh: before side 0 (the main enemy) moves, it may give up or claim the
+   victory. Its score is adjusted in its favour early in the battle and when it is
+   defending its own city. */
 static void computer_quit_check(soa_battle *b)
 {
-    score(b);
-    int pp = soa_cint(100.0 * (b->hitsnow[3] + b->hitsnow[1]) / imax(1, b->hits0[3] + b->hits0[1]));
-    int ep = soa_cint(100.0 * (b->hitsnow[0] + b->hitsnow[2]) / imax(1, b->hits0[0] + b->hits0[2]));
-    if (b->human < 0 && b->turn >= b->s->bset.quit_turn && (pp <= 10 || ep <= 10)) b->ended = 1;
-    if (b->human >= 0 && ep <= 0) b->ended = 1;
+    int s = b->side, al = (s + 2) & 3;
+    if (s != 0) return;
+    int score_now = soa_battle_side_score(b, s);
+    int own = pct_effective(b, s, al), en = pct_effective(b, (s + 1) & 3, (s + 3) & 3);
+    double w = b->weight[s] + b->weight[al], adj = score_now;
+    if (b->turn < 8) adj += (8 - b->turn) * w * 0.125;
+    int c = b->s->bset.city;
+    int status = c >= 0 && c < SOA_CITIES ? b->s->v10[ROW_STATUS][c] : 400;
+    if (status >= 300 && status < 400) adj += w * 0.5;
+    if (((own < en * 0.5 && own < 10) || (b->s->bset.quit_turn <= b->turn && adj < 0)) && score_now < 0) {
+        int go = 1;
+        if (b->asked < 1 && b->human >= 0 && b->io && b->io->menu) {   /* 3282h: ask once */
+            static const char *const yn[2] = { "Yes", "No" };
+            say(b, "QUIT?  The enemy is defeated!");
+            if (b->io->menu(b->io->user, 2, yn) != 0) { go = 0; b->asked++; }
+        }
+        if (go) { retreat_side(b, s); b->ended = 1; return; }
+    }
+    if ((score_now >= b->weight[s] && (en < 50 || b->turn >= 8))
+        || (score_now >= b->weight[s] * 0.5 && en < 10)) {      /* 3318h */
+        say(b, "You are defeated by the enemy!");
+        b->quit = 1;
+        b->ended = 1;
+    }
 }
 
 static void finish_side(soa_battle *b)
@@ -1207,7 +1251,6 @@ int soa_battle_advance(soa_battle *b)
         int next = b->side + 1;
         if (next > 3) {
             next = 0;
-            computer_quit_check(b);
             b->turn++;
             check_end(b);
             if (b->ended) break;
@@ -1218,6 +1261,8 @@ int soa_battle_advance(soa_battle *b)
         deploy_side(b, b->side);
         score(b);
         if (b->side == b->human) return 1;
+        computer_quit_check(b);
+        if (b->ended) break;
         ai_side(b, b->side);
         finish_side(b);
     }
@@ -1268,8 +1313,16 @@ void soa_battle_quit(soa_battle *b)
     if (how == 0) return;
     score(b);
     if (how == 1) {
-        int s = b->side < 0 ? 3 : b->side, al = (s + 2) & 3, e1 = (s + 1) & 3, e3 = (s + 3) & 3;
         say(b, "RETREAT from Battle.");
+        retreat_side(b, b->side < 0 ? 3 : b->side);
+    } else b->quit = 1;
+    b->ended = 1;
+}
+
+static void retreat_side(soa_battle *b, int s)
+{
+    {
+        int al = (s + 2) & 3, e1 = (s + 1) & 3, e3 = (s + 3) & 3;
         b->vp[s] = soa_cint(b->vp[s] * 0.5);
         b->vp[al] = soa_cint(b->vp[al] * 0.5);
         double ratio = (double)(b->hits0[s] + b->hits0[al]) / imax(1, b->hits0[e1] + b->hits0[e3]);
@@ -1281,8 +1334,7 @@ void soa_battle_quit(soa_battle *b)
         b->vp[e1] = soa_cint(((double)b->hitsnow[e1] * late / imax(1, b->hits0[e1]) + adv) * b->weight[e1] * 0.5);
         b->vp[e3] = soa_cint(((double)b->hitsnow[e3] * late / imax(1, b->hits0[e3]) + adv) * b->weight[e3] * 0.5);
         b->quit = 2;
-    } else b->quit = 1;
-    b->ended = 1;
+    }
 }
 
 int soa_battle_result_get(soa_battle *b, soa_battle_result *res)
