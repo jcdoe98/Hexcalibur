@@ -19,7 +19,7 @@ A side takes part only if it has an army name.
 | 23 | ARG, raw ka pa, B, name line | enemy character: type ARG (21–39), class ka, level pa, arrives turn B |
 | 25 / 26 | raw ka pa, map line | your army joins as side 3 at (ka, pa); 26 = characters only. The map is TERRAIN\\<line>.HTZ. A blank line means: the terrain under the army (ARAGON DATA 727–730, by world map code − 100) or the city's own map. Then the battle runs |
 | 27 | A, B | push the moving army one hex in direction CINT(A+B) (1-6), free; 0 just ends the move (see WORLD_MAP.md) |
-| 28 | ARG | the ruler's men = ARG |
+| 28 | ARG | the end of the game: the ruler's men = ARG (0 wounds, −1 pox, −2 assassin), then GAME OVER (9D0Bh) |
 | 29 | A, B | losses to your army: `CINT(men·amount / (50 + men + men·RND))`, +1 if amount > 100·RND; the ruler is spared |
 
 Operand kinds used around battles:
