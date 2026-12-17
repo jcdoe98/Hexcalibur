@@ -1240,21 +1240,46 @@ void soa_battle_automove(soa_battle *b, int strategy)
     ai_side(b, b->side);
 }
 
-int soa_battle_can_quit(const soa_battle *b)
+static int pct_effective(const soa_battle *b, int s1, int s2)
 {
-    int ep = soa_cint(100.0 * (b->hitsnow[0] + b->hitsnow[2]) / imax(1, b->hits0[0] + b->hits0[2]));
-    return b->turn >= b->s->bset.quit_turn || ep <= 10;
+    return soa_cint((double)(b->hitsnow[s1] + b->hitsnow[s2]) / imax(1, b->hits0[s1] + b->hits0[s2]) * 100);
 }
 
-/* Quit (1039h). Before the quit turn, with the enemy above 10%, it is a retreat: your
-   side's and your ally's victory points are halved (11B1h). */
+/* Quit (1039h): 0 = not allowed yet ("You cannot QUIT until Turn n"), 1 = it would be a
+   retreat, 2 = an ordinary quit. A retreat is leaving in the first 7 turns while the
+   enemy still stands at 10% or more; it is refused before the quit turn unless your own
+   side is already wiped out. */
+int soa_battle_can_quit(const soa_battle *b)
+{
+    int s = b->side < 0 ? 3 : b->side;
+    int own = pct_effective(b, s, (s + 2) & 3), enemy = pct_effective(b, (s + 1) & 3, (s + 3) & 3);
+    if (b->turn < 8 && enemy >= 10) {
+        if (own > 0 && b->s->bset.quit_turn > b->turn) return 0;
+        return 1;
+    }
+    return 2;
+}
+
+/* 11B1h: a retreat. Your side's and your ally's victory points are halved, and each enemy
+   is scored as if it had held the field: its own hits, plus any lead it has in strength. */
 void soa_battle_quit(soa_battle *b)
 {
+    int how = soa_battle_can_quit(b);
+    if (how == 0) return;
     score(b);
-    if (!soa_battle_can_quit(b)) {
+    if (how == 1) {
+        int s = b->side < 0 ? 3 : b->side, al = (s + 2) & 3, e1 = (s + 1) & 3, e3 = (s + 3) & 3;
         say(b, "RETREAT from Battle.");
-        b->vp[3] = soa_cint(b->vp[3] * 0.5);
-        b->vp[1] = soa_cint(b->vp[1] * 0.5);
+        b->vp[s] = soa_cint(b->vp[s] * 0.5);
+        b->vp[al] = soa_cint(b->vp[al] * 0.5);
+        double ratio = (double)(b->hits0[s] + b->hits0[al]) / imax(1, b->hits0[e1] + b->hits0[e3]);
+        double factor = ratio > 0.5 ? ratio : 1.0;
+        double enf = (double)(b->hitsnow[e1] + b->hitsnow[e3]) / imax(1, b->hits0[e1] + b->hits0[e3]);
+        double ownf = (double)(b->hitsnow[s] + b->hitsnow[al]) / imax(1, b->hits0[s] + b->hits0[al]);
+        double adv = enf > ownf ? (enf - ownf) * factor : 0;
+        double late = 1 - (b->turn - 16) * 0.03125;
+        b->vp[e1] = soa_cint(((double)b->hitsnow[e1] * late / imax(1, b->hits0[e1]) + adv) * b->weight[e1] * 0.5);
+        b->vp[e3] = soa_cint(((double)b->hitsnow[e3] * late / imax(1, b->hits0[e3]) + adv) * b->weight[e3] * 0.5);
         b->quit = 2;
     } else b->quit = 1;
     b->ended = 1;

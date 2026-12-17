@@ -630,8 +630,14 @@ static int battle_menu(bui *bu)
     }
     case 5: {
         int cq = soa_battle_can_quit(bu->b);
-        if (fe_confirm(bu->a, "QUIT", cq ? "Leave the field now? The battle is scored as it stands."
-                                         : "Retreat? Your side's victory points are halved.")) {
+        if (cq == 0) {
+            char m[64];
+            snprintf(m, sizeof m, "You cannot QUIT until Turn %d", bu->b ? bu->s->bset.quit_turn : 0);
+            fe_message(bu->a, "QUIT", "%s", m);
+            return 0;
+        }
+        if (fe_confirm(bu->a, "QUIT", cq == 2 ? "Leave the field now? The battle is scored as it stands."
+                                              : "RETREAT from Battle? Your side's victory points are halved.")) {
             soa_battle_quit(bu->b);
             return 2;
         }

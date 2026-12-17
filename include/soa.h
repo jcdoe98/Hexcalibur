@@ -345,7 +345,7 @@ soa_battle *soa_battle_begin(soa_state *s, const soa_data *d, const soa_io *io, 
 int  soa_battle_advance(soa_battle *b);
 int  soa_battle_end_turn(soa_battle *b);
 void soa_battle_automove(soa_battle *b, int strategy);      /* 0 Fanatic .. 3 Defense */
-int  soa_battle_can_quit(const soa_battle *b);
+int  soa_battle_can_quit(const soa_battle *b);   /* 0 not yet, 1 retreat, 2 quit */
 void soa_battle_quit(soa_battle *b);                         /* early = retreat */
 int  soa_battle_result_get(soa_battle *b, soa_battle_result *res);
 void soa_battle_free(soa_battle *b);
