@@ -2,8 +2,8 @@
 
 All five files are BASIC `BSAVE` dumps: a 7-byte header (`FD`, segment, offset, length),
 the data, then an EOF byte (1Ah). The game `BLOAD`s each into an integer array and hands the
-array to the WINDOW library's drawing routine (WINDOW.EXE, routine table at load segment
-10F7h; the drawer is at 0666:0F6Dh, image offset 75CDh). Everything below is read from
+array to the WINDOW library's drawing routine, `ICON` (WINDOW.EXE, routine table at load
+segment 10F7h; `ICON` is at 0666:0F6Dh, image offset 75CDh). Everything below is read from
 that code. `tools/bin2png.py` turns the files into PNGs.
 
 ## One picture
