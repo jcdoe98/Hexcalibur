@@ -405,6 +405,33 @@ int soa_load_ht(soa_state *s, const char *path, char *errbuf, size_t errlen)
     return 0;
 }
 
+/* ---- .HI: the chronicle (A349h-A37Eh). ARAGON writes it with WRITE #, which puts it in
+   quotes; SWORD reads it back with LINE INPUT #, which keeps them, so in the original the
+   chronicle gains a pair of quote marks with every save. The port drops them on loading. */
+int soa_save_hi(const soa_state *s, const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    int ok = fprintf(f, "\"%s\"\r\n", s->chronicle) > 0;
+    if (fclose(f)) ok = 0;
+    return ok ? 0 : -1;
+}
+
+int soa_load_hi(soa_state *s, const char *path, char *errbuf, size_t errlen)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { snprintf(errbuf, errlen, "cannot open %s", path); return -1; }
+    char *buf = s->chronicle;
+    size_t n = fread(buf, 1, sizeof s->chronicle - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = 0;
+    size_t from = 0;
+    while (from < n && buf[from] == '"' && buf[n - 1] == '"' && n - from >= 2) { from++; buf[--n] = 0; }
+    memmove(buf, buf + from, n - from + 1);
+    return 0;
+}
+
 /* 7624h, at the start of the army phase: every city hex is visited, row by row, with the
    cursor (22D0h/22D2h) on it. A city that is not yours, with your army standing in it,
    runs its BATTLE script again (the siege goes on); each of your own cities runs

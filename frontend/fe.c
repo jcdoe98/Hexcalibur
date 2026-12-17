@@ -619,11 +619,13 @@ static void save_path(app *a, char *out, size_t n, const char *ext)
 
 static int save_game(app *a)
 {
-    char hs[600], hr[600], ht[600];
+    char hs[600], hr[600], ht[600], hi[600];
     save_path(a, hs, sizeof hs, ".HS");
     save_path(a, hr, sizeof hr, ".HR");
     save_path(a, ht, sizeof ht, ".HT");
-    return soa_save_hs(a->s, hs) || soa_save_hr(a->s, hr) || soa_save_ht(a->s, ht) ? -1 : 0;
+    save_path(a, hi, sizeof hi, ".HI");
+    return soa_save_hs(a->s, hs) || soa_save_hr(a->s, hr) || soa_save_ht(a->s, ht)
+        || soa_save_hi(a->s, hi) ? -1 : 0;
 }
 
 static int save_exists(app *a)
@@ -637,16 +639,19 @@ static int save_exists(app *a)
 
 static int load_game(app *a, char *err, size_t errlen)
 {
-    char hs[600], hr[600], ht[600];
+    char hs[600], hr[600], ht[600], hi[600];
     save_path(a, hs, sizeof hs, ".HS");
     save_path(a, hr, sizeof hr, ".HR");
     save_path(a, ht, sizeof ht, ".HT");
+    save_path(a, hi, sizeof hi, ".HI");
     soa_setup setup = { "Player", 2, 2, 6, 1, a->p->seed };
     if (soa_new_game(a->s, a->d, &setup, err, errlen)) return -1;
     if (soa_load_hs(a->s, hs, err, errlen)) return -1;
     if (soa_load_hr(a->s, a->d, hr, err, errlen)) return -1;
     FILE *f = fopen(ht, "rb");
     if (f) { fclose(f); if (soa_load_ht(a->s, ht, err, errlen)) return -1; }
+    f = fopen(hi, "rb");
+    if (f) { fclose(f); if (soa_load_hi(a->s, hi, err, errlen)) return -1; }
     if (a->s->f.army_count > 0 && a->s->f.types[1][0] > 0)
         snprintf(a->s->player_name, sizeof a->s->player_name, "%s", a->s->f.name[1]);
     return 0;

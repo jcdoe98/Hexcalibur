@@ -227,6 +227,14 @@ static void emit_lines(vm *m, int count, int chronicle)
         soa_decode_text(raw, len, dec, sizeof dec);
         fill_placeholders(m, dec, full, sizeof full);
         const char *line = full;
+        if (chronicle) {                       /* 97B7h: Chronicle$ += line + "|" */
+            size_t have = strlen(m->s->chronicle), add = strlen(line);
+            if (have + add + 2 <= sizeof m->s->chronicle) {
+                memcpy(m->s->chronicle + have, line, add);
+                m->s->chronicle[have + add] = '|';
+                m->s->chronicle[have + add + 1] = 0;
+            }
+        }
         if (chronicle && m->io && m->io->chronicle) m->io->chronicle(m->io->user, line);
         else if (m->io && m->io->text) m->io->text(m->io->user, line);
     }

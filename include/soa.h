@@ -168,6 +168,7 @@ typedef struct soa_state {
     int    opp_difficulty;    /* 8966h: OPPONENT difficulty, scales fixed-type hits */
     int    last_attrition;    /* men lost to attrition in the last army phase */
     int    cur_city;          /* 8A0Ch */
+    char   chronicle[8192];   /* Chronicle$ (2A02h): history lines, each ending in '|' */
     int    game_over;         /* set once the ending (9D0Bh) has been shown */
     int    mood_scratch;      /* 8CC6h: last loyalty value the month code wrote; feeds recruits */
     unsigned long rng;
@@ -418,6 +419,9 @@ int  soa_world_camp(soa_state *s, int army);
 void soa_world_reveal(soa_state *s, int x, int y);
 /* .HT: the world map as BASIC BSAVE (same format as ARAGON.HTZ) */
 int  soa_save_ht(const soa_state *s, const char *path);
+/* .HI: the chronicle, one WRITE # string (A36Bh; read back by SWORD 227Bh) */
+int  soa_save_hi(const soa_state *s, const char *path);
+int  soa_load_hi(soa_state *s, const char *path, char *errbuf, size_t errlen);
 int  soa_load_ht(soa_state *s, const char *path, char *errbuf, size_t errlen);
 
 /* Helpers */
