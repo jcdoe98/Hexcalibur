@@ -33,6 +33,8 @@ RUNTIME = {
     'RT3E_21': 'CLOSE?',
     'RT3F_78': 'VAL?',
     'RT3D_10': 'STR$',
+    'RT3D_06': 'INKEY$',
+    'RT3D_05': 'CHR$',
     'RT3D_34': 'RND',
     'RT3D_03': 'INT',
 }
