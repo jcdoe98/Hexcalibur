@@ -147,6 +147,8 @@ def main(argv):
                 if mm and int(mm.group(2)) % 21 == 0 and int(mm.group(2)) // 21 < 11:
                     return '%s(%d, %s)' % (name, int(mm.group(2)) // 21, mm.group(1))
                 return '%s(0, %s)' % (name, idx)
+            if name == 'EQNAME$' and re.fullmatch(r'[\w@]+', idx):
+                return 'EQNAME$(0, %s)' % idx
             return '%s(%s)' % (name, idx)
 
         def s_elem(m):
@@ -163,6 +165,24 @@ def main(argv):
         for pat in (r'\(\(([^()]+)\)\*2\)\*2\+(\w+)\b', r'\(([^()]+?)\*2\)\*2\+(\w+)\b',
                     r'\(([^()]+)\)\*2\+(\w+)\b', r'\b([\w@]+)\*2\+(\w+)\b'):
             text = re.sub(pat, s_elem, text)
+
+        # string array elements: (X)*4+BASE (descriptors are 4 bytes)
+        def s_str(m):
+            idx, base = m.group(1), int(m.group(2))
+            n = arr_by_dec.get(base)
+            if not n:
+                return m.group(0)
+            if n == 'EQNAME$':
+                mm = re.fullmatch(r'(?:1\*)?#0xa\+(.+)|(.+)\+10', idx)
+                if mm:
+                    return 'EQNAME$(1, %s)' % (mm.group(1) or mm.group(2))
+                mm = re.fullmatch(r'(.+?)\*10\+(.+)|10\*(.+?)\+(.+)', idx)
+                if mm:
+                    a = mm.group(1) or mm.group(3); b = mm.group(2) or mm.group(4)
+                    return 'EQNAME$(%s, %s)' % (a, b)
+                return 'EQNAME$(0, %s)' % idx
+            return '%s(%s)' % (n, idx)
+        text = re.sub(r'\(([^()]+)\)\*4\+(\d+)\b', s_str, text)
 
         # DEF FN names for this program
         text = re.sub(r'\bFN([0-9A-F]{2,3})\(', lambda m: names.get(int(m.group(1), 16), 'FN' + m.group(1)) + '(' if kinds.get(int(m.group(1), 16)) == 'fn' else m.group(0), text)
