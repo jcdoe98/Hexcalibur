@@ -845,7 +845,7 @@ static void end_month(app *a)
     fe_show_queue(a, t);
     if (save_game(a)) fe_set_status(a, "Could not save the game.");
     else fe_set_status(a, "Saved.");
-    if (a->s->f.types[1][TY_MEN] <= 0) fe_message(a, "THE END", "%s is dead. The game is over.", a->s->player_name);
+    if (a->s->game_over || a->s->f.types[1][TY_MEN] <= 0) fe_message(a, "THE END", "The reign of %s is over.", a->s->player_name);
 }
 
 static void hex_orders(app *a)

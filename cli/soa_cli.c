@@ -536,7 +536,7 @@ int main(int argc, char **argv)
     if (world_orders) world_commands(&s, d, &io, world_orders);
     if (run_file) { soa_run_script(&s, d, &io, run_file, 0); if (armies) army_screen(&s, d); }
     if (test_battle) { run_test_battle(&s, d, &io, test_battle); if (armies) army_screen(&s, d); }
-    for (int m = 0; m < months; m++) {
+    for (int m = 0; m < months && !s.game_over; m++) {
         if (autodev) {
             for (int c = 0; c < SOA_CITIES; c++) {
                 if (s.v10[8][c] >= 100) continue;

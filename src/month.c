@@ -296,12 +296,18 @@ void soa_end_month(soa_state *s, const soa_data *d, const soa_io *io)
     /* 55A7h: BATTLE / INVASION scripts for the cities, then 55ACh-59E0h: the army phase
        (upkeep into expenses, training, moves, attrition) */
     soa_world_month_scripts(s, d, io);
+    if (s->game_over) return;              /* a battle or a script ended the reign */
     soa_army_phase(s, d, io);
 
     /* 59E4h: advance the calendar */
     if (++s->month > 11) { s->month = 0; s->year++; }
-    /* 5A07h: the original ends the game in Jan/Feb with 10% chance once year > 907.
-       The start year is 0 (= 871), so this is effectively unreachable; not ported. */
+    /* 5A07h: past year 907 (0 = 871) January and February each have a 10% chance of the
+       ruler dying (the pox). Out of reach in practice, but kept. */
+    if (s->year > 907 && s->month < 2 && soa_rnd(s) < 0.1) {
+        s->f.types[1][TY_MEN] = -1;
+        soa_game_over(s, d, io);
+        return;
+    }
 
     s->income_total = 0;                 /* 5A2Ah */
     for (int c = 0; c < SOA_CITIES; c++)
@@ -312,6 +318,7 @@ void soa_end_month(soa_state *s, const soa_data *d, const soa_io *io)
     soa_run_script(s, d, io, "WEATHER", SOA_GLOBAL_COL);
     soa_run_script(s, d, io, "INFO", SOA_GLOBAL_COL);
     soa_run_script(s, d, io, "EVENT", SOA_GLOBAL_COL);
+    if (s->game_over) return;
 
     for (int c = 0; c < SOA_CITIES; c++) {
         int status = s->v10[ROW_STATUS][c];
@@ -336,4 +343,42 @@ void soa_end_month(soa_state *s, const soa_data *d, const soa_io *io)
     /* 5B7Ch: the cursor goes back to the ruler */
     int ra = soa_ruler_army(s);
     if (ra >= 0) { s->party[2] = s->f.army[ra].x; s->party[3] = s->f.army[ra].y; }
+}
+
+/* 9D0Bh: the ending. The ruler's men (types[1][0]) say how the reign ended: 0 died of
+   wounds, -1 the Probean Pox, -2 an assassin; anything else (alive, level 0) is a
+   deposition. The ruler is 20 at the start. A GAMEOVER script runs first, if there is
+   one (the game doesn't ship one). */
+void soa_game_over(soa_state *s, const soa_data *d, const soa_io *io)
+{
+    if (s->game_over) return;
+    if (d && soa_find_script(d, "GAMEOVER")) soa_run_script(s, d, io, "GAMEOVER", s->cur_city);
+    s->game_over = 1;
+    const char *nm = s->player_name;
+    int age = s->year + 20, men = s->f.types[1][TY_MEN];
+    soa_textf(io, "*****   G A M E   O V E R   *****");
+    if (men == 0) {
+        soa_textf(io, "   %s died from wounds at", nm);
+        soa_textf(io, "the age of %d.", age);
+        soa_textf(io, "Many a song might be sung about the");
+        soa_textf(io, "skill and bravery of %s", nm);
+        soa_textf(io, "Or not.");
+    } else if (men == -1) {
+        soa_textf(io, "   %s died at the age of", nm);
+        soa_textf(io, "%d.", age);
+        soa_textf(io, "   Some people think that the cause");
+        soa_textf(io, "was the Probean Pox.");
+    } else if (men == -2) {
+        soa_textf(io, "   %s was killed at the age", nm);
+        soa_textf(io, "of %d by a cowardly assassin,", age);
+        soa_textf(io, "who escaped capture.");
+    } else {
+        soa_textf(io, "   %s is deposed by popular", nm);
+        soa_textf(io, "demand (because of terrible luck in");
+        soa_textf(io, "battle).  All levels were lost.");
+    }
+    soa_textf(io, "Your wealth is %.0f GP", s->gold);
+    soa_textf(io, "Your score is %d points", s->g7a50);
+    soa_textf(io, "out of a possible 500 points.");
+    if (s->g7a50 < 250) soa_textf(io, "Better luck next time . . .");
 }

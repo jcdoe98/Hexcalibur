@@ -1649,7 +1649,7 @@ void soa_battle_aftermath(soa_state *s, const soa_data *d, const soa_io *io, con
 
     /* 73DAh: the game ends if the ruler died (or has no level) */
     if (s->f.design[1][DS_LEVEL] < 1 || s->f.types[1][TY_MEN] == 0) {
-        s->f.types[1][TY_MEN] = 0;
+        soa_game_over(s, d, io);
         return;
     }
     /* 73DFh: a good showing at a city may attract a character, free */
