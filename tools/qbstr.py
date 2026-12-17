@@ -13,8 +13,9 @@ for m in re.finditer(rb'[\x20-\x7e]{6,}', d[len(d)//2:]):
 base = c.most_common(1)[0][0]
 print('DS base (file offset of DS:0) = %#x' % base)
 code_end = min(len(d), base + 0x8000)  # code can extend past DS start
-for m in re.finditer(rb'[\x20-\x7e]{2,}', d[base:]):
-    fo = base + m.start(); ln, ptr = struct.unpack_from('<HH', d, fo-4)
+scan = max(base, 0)  # DS:0 can lie before the file start (SWORD)
+for m in re.finditer(rb'[\x20-\x7e]{2,}', d[scan:]):
+    fo = scan + m.start(); ln, ptr = struct.unpack_from('<HH', d, fo-4)
     if ptr + base != fo or ln == 0 or ln > 200: continue
     s = d[fo:fo+ln].decode('latin1')
     if pats and not any(re.search(p, s) for p in pats): continue
