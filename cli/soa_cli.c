@@ -403,8 +403,9 @@ static void world_commands(soa_state *s, const soa_data *d, const soa_io *io, co
                            s->f.army[a].y, r, soa_world_moves_left(s, a), stopped ? " (stopped)" : "");
             }
         } else if (!strcmp(tok, "c")) {
-            soa_world_camp(s, a);
-            printf("  camped at %d,%d\n", s->f.army[a].x, s->f.army[a].y);
+            int r = soa_world_camp(s, a);
+            if (r < 0) printf("  camp: %s\n", r == SOA_WERR_NO_MOVES ? "Not Enough Movement Remaining." : soa_world_error_text(r));
+            else printf("  camped at %d,%d\n", s->f.army[a].x, s->f.army[a].y);
         } else if (!strcmp(tok, "h")) describe_hex(s, s->f.army[a].x, s->f.army[a].y);
         else if (!strcmp(tok, "m")) world_screen(s);
         else if (!strcmp(tok, "e")) {

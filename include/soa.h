@@ -407,7 +407,8 @@ int  soa_world_move(soa_state *s, const soa_data *d, const soa_io *io, int army,
 /* Leave some units behind as a new army on the same hex (the "Units to Move>" pick).
    Returns the new army's index or SOA_WERR_*. */
 int  soa_world_split(soa_state *s, int army, const int *types, int n);
-/* Camp (ARAGON 21AAh): no moves left now; next month half moves and half attrition */
+/* Camp (ARAGON 2044h-21AAh): needs every unit to have half its full movement left;
+   no moves left now; next month half moves and half attrition */
 int  soa_world_camp(soa_state *s, int army);
 void soa_world_reveal(soa_state *s, int x, int y);
 /* .HT: the world map as BASIC BSAVE (same format as ARAGON.HTZ) */

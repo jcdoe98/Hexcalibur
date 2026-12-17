@@ -869,8 +869,9 @@ static void hex_orders(app *a)
         break;
     case A_CAMP:
         if (fe_confirm(a, "CAMP", "Camp here? No more moves this month; next month half moves and half losses.")) {
-            soa_world_camp(s, h.army);
-            fe_set_status(a, "The army makes camp.");
+            int r = soa_world_camp(s, h.army);
+            if (r < 0) fe_set_status(a, "Not Enough Movement Remaining.");
+            else fe_set_status(a, "The army makes camp.");
         }
         break;
     case A_ARMY: fe_army_screen(a, h.army); break;

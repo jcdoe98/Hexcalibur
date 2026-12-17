@@ -352,6 +352,12 @@ int soa_world_camp(soa_state *s, int army)
 {
     if (army < 0 || army >= s->f.army_count || s->f.army[army].count <= 0) return SOA_WERR_BAD_ARMY;
     soa_army *a = &s->f.army[army];
+    /* 2136h: every unit needs at least half its full movement left, or
+       "Not Enough Movement Remaining." */
+    for (int i = 0; i < a->count; i++) {
+        int t = a->unit[i];
+        if (s->f.design[soa_type_index(t)][DS_MOVES] < (int)(s->f.types[t][TY_MOVE] * 0.5)) return SOA_WERR_NO_MOVES;
+    }
     for (int i = 0; i < a->count; i++) {
         int *ds = s->f.design[soa_type_index(a->unit[i])];
         ds[DS_STATE] = 1;                                 /* 21DBh */

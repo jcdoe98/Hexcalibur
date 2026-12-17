@@ -118,6 +118,8 @@ def main(argv):
         def s_args(m):
             def one(mm):
                 v = int(mm.group(0))
+                if v in strs:
+                    return strs[v]
                 if 0x2000 <= v < 0xC000:
                     return names.get(v, 'v%04x' % v)
                 return mm.group(0)
@@ -163,6 +165,15 @@ def main(argv):
         # DEF FN names for this program
         text = re.sub(r'\bFN([0-9A-F]{2,3})\(', lambda m: names.get(int(m.group(1), 16), 'FN' + m.group(1)) + '(' if kinds.get(int(m.group(1), 16)) == 'fn' else m.group(0), text)
 
+        # T[20*sector+city+140*param]  ->  T(param, sector, city)
+        def s_t(m):
+            inner = m.group(1)
+            mm = re.fullmatch(r'20\*(\w+)\+(\w+)(?:\+(\d+))?', inner)
+            if mm and int(mm.group(3) or 0) % 140 == 0:
+                return 'T(%d, %s, %s)' % (int(mm.group(3) or 0) // 140, mm.group(1), mm.group(2))
+            return m.group(0)
+        text = re.sub(r'\bT\[([^\[\]]+)\]', s_t, text)
+
         # V10[expr+K] with K = row*21  ->  V10(row, expr)
         def s_row(m):
             arr, inner = m.group(1), m.group(2)
@@ -183,6 +194,8 @@ def main(argv):
         if text.startswith('CALL ') or re.match(r'[A-Z$_?0-9]+\s+\(', text):
             def one(mm):
                 v = int(mm.group(0))
+                if v in strs:
+                    return strs[v]
                 return names.get(v, 'v%04x' % v) if 0x2000 <= v < 0xC000 else mm.group(0)
             text = re.sub(r'(?<![\w@.#*+\-])\d{4,5}(?![\w*])', one, text)
         return text

@@ -69,8 +69,10 @@ default Mtn/Hill/Rough of detail 2+ and brooks and rivers without a bridge or ro
 impassable, and there's no march attrition. The WEATHER script changes them through
 operand kinds 16-19.
 
-## Camp (21AAh, confirmed)
-"Units to Camp>": the picked units get roster word 7 = 1 and no moves left. Next month's
+## Camp (2044h-21AAh, confirmed)
+"Units to Camp>": every picked unit needs at least half its full movement left
+(INT(TYPES move * 0.5)), or "Not Enough Movement Remaining." Then the picked units get
+roster word 7 = 1 and no moves left. Next month's
 army phase gives them half moves and half attrition.
 
 ## Script op 27 (7C37h, confirmed)
