@@ -32,6 +32,7 @@ RUNTIME = {
     'RT3E_1E': 'OPEN?',
     'RT3E_21': 'CLOSE?',
     'RT3F_78': 'VAL?',
+    'RT3D_10': 'STR$',
     'RT3D_34': 'RND',
     'RT3D_03': 'INT',
 }
@@ -129,6 +130,39 @@ def main(argv):
         text = re.sub(r'\bv([0-9a-f]{4})\b', s_var, text)
         text = re.sub(r'\bM([0-9a-f]{4})\b', s_var, text)
 
+        # element addresses: ((X)*2)*2+BASE, (X*2)*2+BASE, (X)*2+BASE, X*2+BASE, X*2+NAME
+        arr_by_dec = {a: n for a, n in names.items() if kinds[a] == 'arr'}
+        arr_names = set(arr_by_dec.values())
+
+        def element(name, idx):
+            if name in ('V10', 'V11'):
+                mm = re.fullmatch(r'21\*(\w+)\+(.+)', idx)
+                if mm:
+                    return '%s(%s, %s)' % (name, mm.group(1), mm.group(2))
+                mm = re.fullmatch(r'\(?(.+?)\)?\+(\d+)', idx)
+                if mm and int(mm.group(2)) % 21 == 0 and int(mm.group(2)) // 21 < 11:
+                    return '%s(%d, %s)' % (name, int(mm.group(2)) // 21, mm.group(1))
+                return '%s(0, %s)' % (name, idx)
+            return '%s(%s)' % (name, idx)
+
+        def s_elem(m):
+            idx, base = m.group(1), m.group(2)
+            if base.isdigit():
+                n = arr_by_dec.get(int(base))
+                if not n:
+                    return m.group(0)
+            else:
+                if base not in arr_names:
+                    return m.group(0)
+                n = base
+            return element(n, idx)
+        for pat in (r'\(\(([^()]+)\)\*2\)\*2\+(\w+)\b', r'\(([^()]+?)\*2\)\*2\+(\w+)\b',
+                    r'\(([^()]+)\)\*2\+(\w+)\b', r'\b([\w@]+)\*2\+(\w+)\b'):
+            text = re.sub(pat, s_elem, text)
+
+        # DEF FN names for this program
+        text = re.sub(r'\bFN([0-9A-F]{2,3})\(', lambda m: names.get(int(m.group(1), 16), 'FN' + m.group(1)) + '(' if kinds.get(int(m.group(1), 16)) == 'fn' else m.group(0), text)
+
         # V10[expr+K] with K = row*21  ->  V10(row, expr)
         def s_row(m):
             arr, inner = m.group(1), m.group(2)
@@ -145,6 +179,12 @@ def main(argv):
         text = re.sub(r'\bUSERLIB ([0-9A-F]{4})\b', lambda m: 'CALL ' + USERLIB.get(int(m.group(1), 16), 'USERLIB_' + m.group(1)), text)
         # runtime calls
         text = re.sub(r'\b(RT3[DEF]_[0-9A-F]{2})\b', lambda m: RUNTIME.get(m.group(1), m.group(1)), text)
+        # in calls, bare numbers 8192-49151 are variables passed by address
+        if text.startswith('CALL ') or re.match(r'[A-Z$_?0-9]+\s+\(', text):
+            def one(mm):
+                v = int(mm.group(0))
+                return names.get(v, 'v%04x' % v) if 0x2000 <= v < 0xC000 else mm.group(0)
+            text = re.sub(r'(?<![\w@.#*+\-])\d{4,5}(?![\w*])', one, text)
         return text
 
     out = []

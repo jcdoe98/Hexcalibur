@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """qbdec.py - turn qbdis.py output of QuickBASIC 3 code into readable pseudo-BASIC.
 
-Usage: qbdec.py LISTING [start end] [-n names.txt]
+Usage: qbdec.py LISTING [start end] [--hexwar]
 
 Tracks register contents symbolically inside straight-line code and prints only
 the statements that matter: variable and array writes, branches, GOSUBs, FN calls,
@@ -15,9 +15,10 @@ ARRAYS = {0x2306: 'RO', 0x259e: 'TY', 0x22ec: 'MAP', 0x22fa: 'HEX', 0x25aa: 'DS'
 NAMES = {0x2310: 'RS', 0x25a8: 'TS', 0x25b4: 'DSS', 0x22f6: 'MH', 0x22f8: 'MW', 0x2304: 'HW',
          0x22ce: 'LAYERS', 0x1a: 'FAC'}
 FN = {0x3d: 'MIN', 0x6b: 'MAX', 0x99: 'CLAMP', 0xbd: 'SIDE', 0xe4: 'UTYPE', 0x108: 'TIDX',
-      0x125: 'USTAT', 0x149: 'UNAME$', 0x194: 'ALLY', 0x1b1: 'ENEMY', 0x1ce: 'FN1CE',
-      0x1ee: 'HEXDIST', 0x2a9: 'LASTUNIT', 0x2fc: 'LASTFRIEND', 0x376: 'STACKPTS',
-      0x452: 'ELEV', 0x565: 'TURN$'}
+      0x125: 'USTAT', 0x149: 'UNAME$', 0x194: 'ENEMY', 0x1b1: 'ALLY', 0x1ce: 'OPPOSITE',
+      0x1ee: 'HEXDIST'}
+# DEF FNs after 1EEh differ between the programs; these are HEXWAR's (--hexwar)
+FN_HEXWAR = {0x2a9: 'LASTUNIT', 0x2fc: 'LASTFRIEND', 0x376: 'STACKPTS', 0x452: 'ELEV', 0x565: 'TURN$'}
 FNARGS = {0x3d: (0x88c6, 0x88c8), 0x6b: (0x88ca, 0x88cc), 0x99: (0x88d2, 0x88ce, 0x88d0),
           0xbd: (0x88d4,), 0xe4: (0x88d6,), 0x108: (0x88d8,), 0x125: (0x88da, 0x88dc),
           0x149: (0x88de,), 0x194: (0x88e0, 0x88e2), 0x1b1: (0x88e4, 0x88e6), 0x1ce: (0x88e8,),
@@ -101,6 +102,12 @@ COND = {'jl': '<', 'jnl': '>=', 'jg': '>', 'jng': '<=', 'jz': '=', 'jnz': '<>',
 
 def main():
     args = sys.argv[1:]
+    if '--hexwar' in args:
+        args.remove('--hexwar')
+        FN.update(FN_HEXWAR)
+    else:
+        for k in FN_HEXWAR:
+            FNARGS.pop(k, None)
     lines = []
     for l in open(args[0]):
         try: a = int(l[:8], 16)
@@ -147,6 +154,7 @@ def main():
     last = None          # (a, b) of last compare
     args_stack = []
     fnparam = {}
+    pending = []
     prev_uncond = True
     sel = [x for x in lines if lo <= x[0] < hi]
     i = 0
@@ -154,6 +162,7 @@ def main():
     while i < len(sel):
         a, ins, c = sel[i]
         if a in targets:
+            pending.clear()
             if prev_uncond:
                 R = {r: '%s@%X' % (r, a) for r in ('ax', 'bx', 'cx', 'dx', 'si', 'di')}
                 FAC = 'FAC@%X' % a
@@ -183,7 +192,9 @@ def main():
                     if vv.startswith('#'): vv = R.get(s.strip() + '_n', vv)
                     emit(a, '%s = %s' % (dd, vv))
                     m = re.fullmatch(r'\[0x([0-9a-f]+)\]', d.replace('word ', '').strip())
-                    if m: fnparam[int(m.group(1), 16)] = vv
+                    if m:
+                        fnparam[int(m.group(1), 16)] = vv
+                        if 0x88c6 <= int(m.group(1), 16) < 0x8a00: pending.append(vv)
             elif op == 'xchg':
                 d, s = ops
                 R[d], R[s] = R.get(s, s + '?'), R.get(d, d + '?')
@@ -271,7 +282,11 @@ def main():
             elif op == 'call':
                 t = int(re.search(r'0x([0-9a-f]+)', rest).group(1), 16)
                 name = FN.get(t, 'FN%X' % t)
-                argv = ', '.join(fnparam.get(p, vname(p)) for p in FNARGS.get(t, ()))
+                if t in FNARGS:
+                    argv = ', '.join(fnparam.get(p, vname(p)) for p in FNARGS[t])
+                else:      # parameters are the FN's variables set just before the call
+                    argv = ', '.join(pending)
+                pending.clear()
                 R['ax'] = '%s(%s)' % (name, argv)
                 FAC = R['ax']
             elif op == 'push':
