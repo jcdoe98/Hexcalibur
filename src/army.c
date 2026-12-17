@@ -348,7 +348,9 @@ static void kit(soa_state *s, int t)
     if (c == 8) ds[DS_ARMOR] = 3;                         /* Ranger: Chain */
     if (c == 9) ds[DS_ARMOR] = (L > soa_rnd(s) * 2 + 1) ? 3 : 2;
     if (c <= 7) ds[DS_ARMOR] = 4;                         /* Mail */
-    if (c == 7 && L > soa_rnd(s) * 3 + 3) ds[DS_ARMOR] = 5;   /* Plate */
+    /* C97Fh: BASIC evaluates both sides of AND, so the RND is drawn for every class */
+    double r_plate = soa_rnd(s);
+    if (c == 7 && L > r_plate * 3 + 3) ds[DS_ARMOR] = 5;   /* Plate */
     if (c == 6) ds[DS_SHIELD] = 1;
     if (c == 7) ds[DS_SHIELD] = 3;
     ds[DS_WEAPON] = 3;                                    /* Sword */
@@ -371,10 +373,10 @@ static void kit(soa_state *s, int t)
     case 9:
         ds[DS_HORSE] = 1; ds[DS_BARDING] = 1;
         break;
-    case 10:
-        if (L > soa_rnd(s) * 2 + 2 || t == 1) { ds[DS_HORSE] = 1; ds[DS_BARDING] = 1; }
-        break;
     }
+    /* CC56h: (t = 1 OR L > 2 + 2 RND) AND class 10: again drawn for every class */
+    double r_horse = soa_rnd(s);
+    if (c == 10 && (L > r_horse * 2 + 2 || t == 1)) { ds[DS_HORSE] = 1; ds[DS_BARDING] = 1; }
 }
 
 static double unit_price(const soa_state *s, int t)
