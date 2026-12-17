@@ -1,0 +1,21 @@
+# Build output
+*.o
+*.a
+/soa
+/soa_cli
+/soa_headless
+/build/
+/cm/
+
+# The original game's files are never committed: point the programs at your own copy.
+/game/
+*.EXE
+*.exe
+*.BIN
+*.HTZ
+*.HS
+*.HR
+*.HT
+*.HI
+TERRAIN/
+decoded_text/

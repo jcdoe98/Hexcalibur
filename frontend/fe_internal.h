@@ -1,0 +1,80 @@
+/* Shared between the front end's files (fe.c, battle_ui.c) */
+#ifndef SOA_FE_INTERNAL_H
+#define SOA_FE_INTERNAL_H
+#include "fe.h"
+#include "gfx.h"
+#include "soa.h"
+#include <stddef.h>
+
+/* ---- colours ---- */
+#define C_BG      0x101018u
+#define C_PANEL   0x1c2030u
+#define C_FRAME   0x8890b0u
+#define C_TEXT    0xe8e8e0u
+#define C_DIM     0x9098a8u
+#define C_HI      0xffd860u
+#define C_SEL     0x30406cu
+#define C_BAD     0xff7060u
+#define C_GOOD    0x80e080u
+#define C_UNSEEN  0x0c0c12u
+
+/* ---- layout ---- */
+#define TOP_H   18
+#define BAR_Y   (FE_H - 20)
+#define MAP_X   6
+#define MAP_Y   (TOP_H + 4)
+#define MAP_VW  376
+#define MAP_VH  (BAR_Y - TOP_H)
+#define PANEL_X 384
+#define MAP_PX_H (SOA_MAP_H * HEX_H + HEX_H / 2 + 8)
+
+#define MSG_W   68          /* characters per dialog line */
+#define MSG_MAX 600
+
+typedef struct app {
+    void (*bg)(struct app *a);   /* screen behind dialogs, if not the world map */
+    void *bg_ctx;
+    const fe_platform *p;
+    gfx g;
+    uint32_t fb[FE_W * FE_H];
+    soa_data *d;
+    soa_state *s;
+    soa_io io;
+    int quit, in_game;
+    int cx, cy, scroll;
+    char status[96];
+    /* text from the core, shown in the next dialog */
+    char msg[MSG_MAX][MSG_W + 1];
+    int nmsg;
+    /* move mode */
+    int moving, mover_leader;
+    int path[SOA_MAP_W * SOA_MAP_H], pathn, path_cost;
+} app;
+
+
+void fe_present(app *a);
+void fe_set_status(app *a, const char *fmt, ...);
+int  fe_wait(app *a);
+void fe_queue_line(app *a, const char *line);
+void fe_queue_f(app *a, const char *fmt, ...);
+void fe_text(app *a, int x, int y, uint32_t c, const char *fmt, ...);
+void fe_panel(app *a, int x, int y, int w, int h, const char *title);
+void fe_draw_bg(app *a);
+void fe_popup(app *a, const char *title, char lines[][MSG_W + 1], int n);
+void fe_show_queue(app *a, const char *title);
+void fe_message(app *a, const char *title, const char *fmt, ...);
+int  fe_choose(app *a, const char *title, char head[][MSG_W + 1], int nh, const char *const *opt, int n, int sel);
+int  fe_choose_simple(app *a, const char *title, const char *const *opt, int n, int sel);
+int  fe_confirm(app *a, const char *title, const char *question);
+typedef void (*fe_number_info)(app *a, int v, char *out, size_t len);
+int  fe_ask_number(app *a, const char *title, const char *label, int lo, int hi, int step, int big, int v, fe_number_info info);
+
+int  fe_enter_text(app *a, const char *title, char *buf, int len);
+
+/* units_ui.c: the army screen and unit menu (ARAGON 2F82h) */
+void fe_army_screen(app *a, int army);
+
+/* battle_ui.c: play side 3 of the battle set up in s->bset */
+int  fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res);
+
+#endif

@@ -1,0 +1,138 @@
+/*
+ * SDL2 platform for the front end: macOS, Windows, Linux, and tvOS (Apple TV).
+ *
+ *   soa [GAME_DIR]
+ *
+ * GAME_DIR defaults to a "game" folder next to the program (on tvOS: inside the app
+ * bundle, or in the app's Documents folder). Saves go to SDL's per-user folder.
+ *
+ * Keys: arrows; Enter/Space = OK; Esc/Backspace = Back; Tab = Menu.
+ * Controllers (and the Siri Remote): d-pad; A = OK; B = Back; Start/Y = Menu.
+ */
+#include "fe.h"
+#include <SDL.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+typedef struct sdlp {
+    SDL_Window *win;
+    SDL_Renderer *ren;
+    SDL_Texture *tex;
+    SDL_GameController *pads[8];
+} sdlp;
+
+static void open_pad(sdlp *p, int index)
+{
+    if (!SDL_IsGameController(index)) return;
+    for (int i = 0; i < 8; i++)
+        if (!p->pads[i]) { p->pads[i] = SDL_GameControllerOpen(index); return; }
+}
+
+static void redraw(sdlp *p)
+{
+    SDL_RenderClear(p->ren);
+    SDL_RenderCopy(p->ren, p->tex, NULL, NULL);
+    SDL_RenderPresent(p->ren);
+}
+
+static int sdl_wait(void *ctx)
+{
+    sdlp *p = ctx;
+    SDL_Event e;
+    while (SDL_WaitEvent(&e)) {
+        switch (e.type) {
+        case SDL_QUIT:
+        case SDL_APP_TERMINATING:
+            return FE_QUIT;
+        case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_EXPOSED || e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) redraw(p);
+            break;
+        case SDL_CONTROLLERDEVICEADDED:
+            open_pad(p, e.cdevice.which);
+            break;
+        case SDL_KEYDOWN:
+            switch (e.key.keysym.sym) {
+            case SDLK_UP: case SDLK_KP_8: return FE_UP;
+            case SDLK_DOWN: case SDLK_KP_2: return FE_DOWN;
+            case SDLK_LEFT: case SDLK_KP_4: return FE_LEFT;
+            case SDLK_RIGHT: case SDLK_KP_6: return FE_RIGHT;
+            case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: return FE_OK;
+            case SDLK_ESCAPE: case SDLK_BACKSPACE: case SDLK_AC_BACK: return FE_BACK;
+            case SDLK_TAB: case SDLK_m: return FE_MENU;
+            default: break;
+            }
+            break;
+        case SDL_CONTROLLERBUTTONDOWN:
+            switch (e.cbutton.button) {
+            case SDL_CONTROLLER_BUTTON_DPAD_UP: return FE_UP;
+            case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return FE_DOWN;
+            case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return FE_LEFT;
+            case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return FE_RIGHT;
+            case SDL_CONTROLLER_BUTTON_A: return FE_OK;
+            case SDL_CONTROLLER_BUTTON_B: return FE_BACK;
+            case SDL_CONTROLLER_BUTTON_START: case SDL_CONTROLLER_BUTTON_Y: case SDL_CONTROLLER_BUTTON_X: return FE_MENU;
+            default: break;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    return FE_QUIT;
+}
+
+static void sdl_present(void *ctx, const uint32_t *px, int w, int h)
+{
+    sdlp *p = ctx;
+    SDL_UpdateTexture(p->tex, NULL, px, w * (int)sizeof(uint32_t));
+    (void)h;
+    redraw(p);
+}
+
+int main(int argc, char **argv)
+{
+    /* the Siri Remote: Menu acts as B instead of leaving the app; the remote is a controller */
+    SDL_SetHint("SDL_APPLE_TV_CONTROLLER_UI_EVENTS", "0");
+    SDL_SetHint("SDL_APPLE_TV_REMOTE_ALLOW_ROTATION", "0");
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
+        fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+        return 1;
+    }
+    sdlp p;
+    memset(&p, 0, sizeof p);
+#if defined(__TVOS__) || defined(__IPHONEOS__)
+    Uint32 flags = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_ALLOW_HIGHDPI;
+#else
+    Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
+    p.win = SDL_CreateWindow("Sword of Aragon", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                             FE_W * 2, FE_H * 2, flags);
+    if (!p.win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    p.ren = SDL_CreateRenderer(p.win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!p.ren) p.ren = SDL_CreateRenderer(p.win, -1, 0);
+    if (!p.ren) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
+    SDL_RenderSetLogicalSize(p.ren, FE_W, FE_H);
+    SDL_RenderSetIntegerScale(p.ren, SDL_TRUE);
+    p.tex = SDL_CreateTexture(p.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, FE_W, FE_H);
+    for (int i = 0; i < SDL_NumJoysticks(); i++) open_pad(&p, i);
+
+    char game[1024], save[1024] = "";
+    char *base = SDL_GetBasePath();
+    if (argc > 1) snprintf(game, sizeof game, "%s", argv[1]);
+    else snprintf(game, sizeof game, "%sgame", base ? base : "");
+    if (base) SDL_free(base);
+    char *pref = SDL_GetPrefPath("SoAPort", "SwordOfAragon");
+    if (pref) { snprintf(save, sizeof save, "%s", pref); SDL_free(pref); }
+
+    fe_platform plat = { &p, sdl_wait, sdl_present, NULL, game, save, (unsigned long)time(NULL) };
+    int r = fe_run(&plat);
+
+    for (int i = 0; i < 8; i++) if (p.pads[i]) SDL_GameControllerClose(p.pads[i]);
+    SDL_DestroyTexture(p.tex);
+    SDL_DestroyRenderer(p.ren);
+    SDL_DestroyWindow(p.win);
+    SDL_Quit();
+    return r;
+}

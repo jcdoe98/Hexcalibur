@@ -1,0 +1,1667 @@
+/*
+ * battle.c - tactical battles (HEXWAR.EXE) and the strategic glue around them
+ * (ARAGON.EXE script opcodes 20-29 and the post-battle update at 6A14h).
+ *
+ * See BATTLES.md. Formulas marked "approx." are stand-ins for code not traced yet;
+ * everything else follows the disassembly.
+ */
+#include <stdio.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include "internal.h"
+
+#define BM 24                    /* map is 24 x 24 hexes, 4 layers */
+#define STACK_LIMIT 200          /* 893Eh */
+#define MAXU SOA_BATTLE_UNITS
+
+/* 685Ch: the morale a unit loses when hit is (2 + 2*RND) times a value the compiled code
+   reads from a temporary last written inside FN STACKPTS (field 6 x field 0 of the last unit
+   it looked at), which looks like a bug. Default: a tenth of the percentage of hits lost.
+   Set to 1 for the literal behaviour. */
+#ifndef SOA_LITERAL_MORALE_HIT
+#define SOA_LITERAL_MORALE_HIT 0
+#endif
+
+typedef struct bunit {
+    int type, side;
+    int hits, moves, stamina, morale, ammo, status;   /* roster words 2-7 */
+    int x, y, alive, placed;
+} bunit;
+
+
+struct soa_battle {
+    soa_state *s; const soa_data *d; const soa_io *io;
+    int map[4][BM][BM];
+    bunit u[MAXU]; int nu;
+    int turn, side;
+    int caution[4], radius[4], weight[4], bless[4], prayer[4];
+    int hits0[4], hitsnow[4], figs[4], vp[4];
+    double pos[4];
+    int attempts;                /* 8AAAh / 8AACh: actions taken by the current group */
+    double stale_tmp;            /* 8C48h, see SOA_LITERAL_MORALE_HIT */
+    int vis;                     /* 8848h: visibility (the Light spell raises it) */
+    int human;                   /* side played by the front end, -1 none */
+    int started, quit, opened[4];
+    char map_name[13];
+    int ended, retreated;
+};
+
+static int imin(int a, int b) { return a < b ? a : b; }
+static int imax(int a, int b) { return a > b ? a : b; }
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int ally(int a, int b) { return ((a ^ b) & 1) == 0; }      /* FN 1B1h: sides 0+2, 1+3 */
+static int stat(const soa_battle *b, const bunit *u, int f) { return b->s->f.types[u->type][f]; }
+static double rnd(soa_battle *b) { return soa_rnd(b->s); }
+static int opposite(int dir) { return dir > 3 ? dir - 3 : dir + 3; }   /* FN 1CEh */
+
+/* ---------------- hex geometry (FN 1EEh) ----------------
+   Odd columns sit half a hex higher. Directions: 1 N, 2 NE, 3 SE, 4 S, 5 SW, 6 NW. */
+int soa_hex_distance(int x1, int y1, int x2, int y2)
+{
+    int dx = abs(x1 - x2), dy = abs(y1 - y2);
+    if (dx >= 2 * dy) return dx;
+    int adj = ((x1 + x2) & 1) && (((x2 & 1) == 0 && y2 > y1) || ((x2 & 1) && y2 < y1));
+    return dx / 2 + dy + adj;
+}
+
+static int neighbour(int x, int y, int dir, int *nx, int *ny)
+{
+    int odd = x & 1;
+    switch (dir) {
+    case 1: *nx = x;     *ny = y - 1; break;
+    case 4: *nx = x;     *ny = y + 1; break;
+    case 2: *nx = x + 1; *ny = odd ? y - 1 : y; break;
+    case 3: *nx = x + 1; *ny = odd ? y : y + 1; break;
+    case 6: *nx = x - 1; *ny = odd ? y - 1 : y; break;
+    default:*nx = x - 1; *ny = odd ? y : y + 1; break;
+    }
+    return *nx >= 0 && *ny >= 0 && *nx < BM && *ny < BM;
+}
+
+/* USERLIB 0183h picks the direction toward a goal; nearest neighbour does the same job */
+static int dir_toward(int x, int y, int gx, int gy)
+{
+    int best = 0, bd = 1 << 30;
+    for (int dir = 1; dir <= 6; dir++) {
+        int nx, ny;
+        if (!neighbour(x, y, dir, &nx, &ny)) continue;
+        int dd = soa_hex_distance(nx, ny, gx, gy);
+        if (dd < bd) { bd = dd; best = dir; }
+    }
+    return best;
+}
+
+/* ---------------- map ---------------- */
+
+static void cell_split(int cell, int *t, int *a, int *bb) { *t = cell >> 8; *a = cell & 15; *bb = (cell >> 4) & 15; }
+
+/* FN 452h: elevation */
+static int elevation(const soa_battle *b, int x, int y)
+{
+    int c = b->map[0][y][x];
+    int e = (c >> 8) * 3 + (c & 15) - (c >= 0x200 ? 2 : 0);
+    for (int l = 1; l < 4; l++) {
+        int t, a, bb; cell_split(b->map[l][y][x], &t, &a, &bb);
+        if (t == 2 || t == 6) e += a / 2 + 1;
+        if (t == 7) e += a + 3;
+        if (t == 17) e += 1;
+        if (t == 18) e += 2;
+    }
+    return e;
+}
+
+/* BC11h (approx. for hexside features): defence modifier of the target hex */
+static int terrain_mod(const soa_battle *b, int ax, int ay, int dx, int dy)
+{
+    return 2 * (elevation(b, ax, ay) - elevation(b, dx, dy));
+}
+
+/* B4B3h: cost to step from (x,y) in direction dir. -1 blocked, -2 water. */
+static int step_cost(const soa_battle *b, int x, int y, int dir, int k, int *nxp, int *nyp)
+{
+    int nx, ny;
+    if (!neighbour(x, y, dir, &nx, &ny)) return -1;
+    *nxp = nx; *nyp = ny;
+    int t, a, bb;
+    cell_split(b->map[0][ny][nx], &t, &a, &bb);
+    if (t == 0) return -2;
+    int base = (t >= 2 && t <= 4) ? 3 + soa_cint((a + t) * k / 100.0) : 4;
+    int entry = opposite(dir), extra = 0, road_in = 0, road_out = 0;
+    for (int l = 1; l < 4; l++) {
+        cell_split(b->map[l][ny][nx], &t, &a, &bb);
+        int side = (a == entry || bb == entry);
+        if (t >= 1 && t <= 5) extra += soa_cint((a + 1) * k / 200.0 + t / 2);
+        else if (t >= 11 && t <= 13 && side) road_in = imax(road_in, t - 10);
+        else if (t == 6) road_in = imax(road_in, 1);
+        else if (t >= 16 && t <= 18 && side) extra += soa_cint((t - 14) * k / 100.0);
+        else if (t == 19 && side) return -1;
+        else if (t >= 21 && t <= 23) {
+            if (t == 23 && a == 0 && bb == 0) return -2;
+            extra += soa_cint((t - 20) * k / (side ? 150.0 : 100.0));
+        }
+    }
+    for (int l = 1; l < 4; l++) {
+        cell_split(b->map[l][y][x], &t, &a, &bb);
+        int side = (a == dir || bb == dir);
+        if (t >= 11 && t <= 13 && side) road_out = imax(road_out, t - 10);
+        else if (t == 6) road_out = imax(road_out, 1);
+        else if (t >= 16 && t <= 18 && side) extra += soa_cint((t - 14) * k / 50.0);
+        else if (t == 19 && side) return -1;
+    }
+    int road = imin(road_in, road_out);
+    if (road >= 1) return base - road + 1;
+    return base + extra;
+}
+
+/* ---------------- units ---------------- */
+
+static int figures(const soa_battle *b, const bunit *u)
+{
+    return imax(1, soa_cint((double)stat(b, u, 0) * u->hits / imax(1, stat(b, u, 1))));
+}
+
+static int stack_points(soa_battle *b, int x, int y)   /* FN 376h */
+{
+    int sp = 0;
+    for (int i = 0; i < b->nu; i++) {
+        const bunit *u = &b->u[i];
+        if (u->alive && u->placed && u->x == x && u->y == y) {
+            b->stale_tmp = (double)stat(b, u, 6) * stat(b, u, 0);
+            sp = soa_cint(sp + b->stale_tmp * u->hits / imax(1, stat(b, u, 1)));
+        }
+    }
+    return sp;
+}
+
+static int hex_side(const soa_battle *b, int x, int y)   /* side holding a hex, -1 empty */
+{
+    for (int i = 0; i < b->nu; i++)
+        if (b->u[i].alive && b->u[i].placed && b->u[i].x == x && b->u[i].y == y) return b->u[i].side;
+    return -1;
+}
+
+static void say(soa_battle *b, const char *fmt, ...)
+{
+    if (!b->io || !b->io->text) return;
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    b->io->text(b->io->user, buf);
+}
+
+/* 6726h: damage to one unit. Fear may disperse (shake) units; missiles can't. */
+static void damage(soa_battle *b, bunit *u, int dmg, int can_disperse)
+{
+    if (dmg <= 0 || !u->alive) return;
+    if (dmg > u->hits) dmg = u->hits;
+    int pct = imax(1, soa_cint((double)dmg / imax(1, stat(b, u, 1)) * 100));
+    u->hits = imax(0, u->hits - dmg);
+    u->stamina = imax(0, soa_cint(u->stamina - pct / 10.0));
+    double f = SOA_LITERAL_MORALE_HIT ? b->stale_tmp : pct / 10.0;
+    u->morale = imax(-50, soa_cint(u->morale - (2 + rnd(b) * 2) * f));
+    b->hitsnow[u->side] -= dmg;
+    if (u->hits > 0) {
+        if (u->morale < 25 && !(u->status & 2) && can_disperse) {
+            u->status = (u->status & ~3) | 2;
+            say(b, "%s Dispersed.", b->s->f.name[u->type]);
+        }
+    } else {
+        u->alive = 0;
+        say(b, "%s Eliminated!", b->s->f.name[u->type]);
+    }
+}
+
+/* ---------------- deployment (1DB8h, 1E9Dh, 23AAh) ---------------- */
+
+static void place_random(soa_battle *b, bunit *u, int x0, int y0)
+{
+    int x = 0, y = 0;
+    for (int tries = 1; tries <= 3; tries++) {
+        x = clampi(soa_cint(x0 + rnd(b) * 4.9), 0, BM - 1);
+        int off = clampi((stat(b, u, 2) + 5) / 3, 0, 4);
+        if ((rnd(b) < 0.5 && y0 <= 14) || y0 <= 9) y = y0 - off + 4;
+        else y = off + y0;
+        y = clampi(y, 1, BM - 1);
+        int hs = hex_side(b, x, y);
+        if (hs < 0 || ally(hs, u->side)) break;
+    }
+    u->x = x; u->y = y; u->placed = 1;
+}
+
+static void deploy_side(soa_battle *b, int side)
+{
+    soa_battle_setup *bs = &b->s->bset;
+    for (int e = 0; e < bs->n; e++) {
+        soa_battle_entry *en = &bs->e[e];
+        if (en->side != side || en->turn != b->turn || en->done) continue;
+        en->done = 1;
+        for (int c = 0; c < en->count && b->nu < MAXU; c++) {
+            bunit *u = &b->u[b->nu++];
+            memset(u, 0, sizeof *u);
+            u->type = en->type; u->side = side; u->alive = 1;
+            u->hits = stat(b, u, 1);       /* 2208h */
+            u->moves = stat(b, u, 5);
+            u->stamina = 100; u->morale = 100; u->ammo = 9; u->status = 4;
+            b->hits0[side] += u->hits;
+            place_random(b, u, en->x, en->y);
+        }
+    }
+}
+
+/* ---------------- side turn housekeeping (24E7h, 2842h, 2ACFh) ---------------- */
+
+static void leadership(soa_battle *b, bunit *c)
+{
+    int rank = stat(b, c, 18), cls = rank >> 8, L = rank & 127;
+    int radius = soa_cint(1 + L * (11 - cls) * 0.25);
+    int bonus = soa_cint((cls - 4) * L * 0.25);
+    if (cls == 9) bonus *= 2;
+    else if (cls == 10) bonus = soa_cint(bonus * 0.5);
+    for (int i = 0; i < b->nu; i++) {
+        bunit *u = &b->u[i];
+        if (!u->alive || !u->placed || u->side != c->side) continue;
+        if (soa_hex_distance(u->x, u->y, c->x, c->y) > radius) continue;
+        int cap = soa_cint(50 + (double)u->hits / imax(1, stat(b, u, 1)) * 100);
+        u->morale = clampi(soa_cint(u->morale + (double)c->morale * bonus / 100), -50, cap);
+        if ((u->status & 2) && u->morale > 50) u->status &= ~3;
+    }
+}
+
+static void recover_side(soa_battle *b, int side)
+{
+    int boost = b->bless[side] + b->prayer[side];
+    for (int i = 0; i < b->nu; i++) {
+        bunit *u = &b->u[i];
+        if (!u->alive || !u->placed || u->side != side) continue;
+        if (stat(b, u, 17) > 0) u->hits = imin(stat(b, u, 1), u->hits + stat(b, u, 17));
+        int mv = imax(1, stat(b, u, 5));
+        u->stamina = imin(100, soa_cint(u->moves * 20.0 / mv) + u->stamina);
+        int cap = soa_cint(50 + (double)u->hits / imax(1, stat(b, u, 1)) * 100);
+        u->morale = clampi(soa_cint(u->morale + boost * 0.5), -50, cap);
+        u->status |= 4;
+        if (u->moves > stat(b, u, 5) * 0.5) {
+            u->stamina = imin(100, u->stamina + 20);
+            if (u->morale < 100) u->morale = clampi(u->morale + 10, -50, 100);
+        }
+        u->moves = soa_cint(imin(100, u->stamina + 25) * (double)stat(b, u, 5) / 100);
+    }
+    for (int i = 0; i < b->nu; i++)
+        if (b->u[i].alive && b->u[i].placed && b->u[i].side == side && b->u[i].type <= 39)
+            leadership(b, &b->u[i]);
+}
+
+/* 2ACFh: victory points for every side */
+static void score(soa_battle *b)
+{
+    b->bless[b->side] = 0;
+    b->prayer[b->side] = (int)floor(b->prayer[b->side] * 0.75);
+    for (int s = 0; s < 4; s++) { b->figs[s] = 0; b->hitsnow[s] = 0; b->pos[s] = 0; }
+    for (int i = 0; i < b->nu; i++) {
+        bunit *u = &b->u[i];
+        if (!u->alive || !u->placed) continue;
+        int s = u->side, R = b->radius[s];
+        b->figs[s] += imax(1, figures(b, u));
+        b->hitsnow[s] += u->hits;
+        int w = imin(R, R - soa_hex_distance(u->x, u->y, 12, 12) + 1);
+        if (w > 0) b->pos[s] += (double)u->hits * w / imax(1, R * R);
+    }
+    for (int s = 0; s < 4; s++) {
+        int e1 = (s + 1) & 3, e3 = (s + 3) & 3, al = (s + 2) & 3;
+        double own0 = imax(1, b->hits0[s] + b->hits0[al]);
+        double en0 = imax(1, b->hits0[e1] + b->hits0[e3]);
+        double ratio = (b->hits0[e1] + b->hits0[e3]) / own0;
+        double factor = ratio > 0.5 ? ratio : 1.0;
+        double ownf = (b->hitsnow[s] + b->hitsnow[al]) / own0;
+        double enf = (b->hitsnow[e1] + b->hitsnow[e3]) / en0;
+        double adv = ownf > enf ? (ownf - enf) * factor : 0;
+        double posv = b->pos[s] * (1 - (b->turn - 16) * 0.03125) / imax(1, b->hits0[s]);
+        b->vp[s] = soa_cint((posv + adv) * b->weight[s] * 0.5);
+    }
+}
+
+static int soa_battle_side_score(const soa_battle *b, int s)   /* 16FDh */
+{
+    return soa_cint(b->vp[s] - b->vp[(s + 3) & 3] - b->vp[(s + 1) & 3] + b->vp[(s + 2) & 3] * 0.5);
+}
+
+const char *soa_victory_name(int score)
+{
+    if (score >= 250) return "*Total* Victory";
+    if (score >= 150) return "Conclusive Victory";
+    if (score >= 75) return "Decisive Victory";
+    if (score >= 0) return "Marginal Victory";
+    if (score >= -75) return "Marginal Defeat";
+    if (score >= -150) return "Decisive Defeat";
+    if (score >= -250) return "Conclusive Defeat";
+    return "*Total* Defeat";
+}
+
+/* ---------------- groups ---------------- */
+
+typedef struct { int idx[MAXU]; int n; int x, y, side; } group;
+
+static int group_k(const soa_battle *b, const group *g)   /* 4113h: worst terrain penalty */
+{
+    int pen = 0;
+    for (int i = 0; i < g->n; i++) {
+        int cls = stat(b, &b->u[g->idx[i]], 18) >> 8;
+        int p = (cls <= 1) ? 0 : (cls == 3 || cls == 5 || cls == 7) ? 2 : 1;
+        pen = imax(pen, p);
+    }
+    return 100 + 20 * pen;
+}
+
+static int group_moves(const soa_battle *b, const group *g)
+{
+    int m = 1 << 30;
+    for (int i = 0; i < g->n; i++) m = imin(m, b->u[g->idx[i]].moves);
+    return g->n ? m : 0;
+}
+
+static int group_morale(const soa_battle *b, const group *g)
+{
+    int sum = 0;
+    for (int i = 0; i < g->n; i++) sum += b->u[g->idx[i]].morale;
+    return g->n ? sum / g->n : 0;
+}
+
+static void hex_units(const soa_battle *b, int x, int y, int side, group *g, int want_ally)
+{
+    g->n = 0; g->x = x; g->y = y; g->side = side;
+    for (int i = 0; i < b->nu; i++) {
+        const bunit *u = &b->u[i];
+        if (u->alive && u->placed && u->x == x && u->y == y && (want_ally ? ally(u->side, side) : !ally(u->side, side))) {
+            if (!g->n) g->side = u->side;
+            g->idx[g->n++] = i;
+        }
+    }
+}
+
+/* ---------------- missile fire (5D5Bh-6544h) ---------------- */
+
+static int can_fire(const soa_battle *b, const bunit *u)
+{
+    return u->ammo > 0 && stat(b, u, 12) > 0 && stat(b, u, 16) > 0;
+}
+
+/* C345h, approx.: line of fire is blocked by hexes higher than the line between the ends */
+static int line_blocked(const soa_battle *b, int x0, int y0, int x1, int y1)
+{
+    int n = soa_hex_distance(x0, y0, x1, y1);
+    double e0 = elevation(b, x0, y0), e1 = elevation(b, x1, y1);
+    int x = x0, y = y0;
+    for (int step = 1; step < n; step++) {
+        int dir = dir_toward(x, y, x1, y1), nx, ny;
+        if (!neighbour(x, y, dir, &nx, &ny)) break;
+        x = nx; y = ny;
+        double line = e0 + (e1 - e0) * step / n;
+        if (elevation(b, x, y) > line + 3 && elevation(b, x, y) > (e0 > e1 ? e0 : e1) + 2) return 1;
+    }
+    return 0;
+}
+
+static int fire(soa_battle *b, group *g, int tx, int ty)
+{
+    group tgt;
+    hex_units(b, tx, ty, g->side, &tgt, 0);
+    if (!tgt.n) return 0;
+    int dist = soa_hex_distance(g->x, g->y, tx, ty);
+    int range = imax(0, dist * 3 - 1);
+    if (line_blocked(b, g->x, g->y, tx, ty)) return 0;   /* "Line of Fire Blocked." */
+    int defsum = 0, tfigs = 0;
+    for (int i = 0; i < tgt.n; i++) {
+        bunit *v = &b->u[tgt.idx[i]];
+        int f = figures(b, v);
+        defsum += stat(b, v, 4) * f;
+        if (v->status & 1) defsum -= 2 * f;
+        tfigs += imax(1, f);
+    }
+    int def = soa_cint((double)defsum / imax(1, tfigs) * 10);
+    int ter = terrain_mod(b, g->x, g->y, tx, ty);
+    int tstack = stack_points(b, tx, ty);
+    double total = 0;
+    int shots = 0;
+    for (int i = 0; i < g->n; i++) {
+        bunit *u = &b->u[g->idx[i]];
+        if (!can_fire(b, u) || range > stat(b, u, 16)) continue;
+        int mod = soa_cint(10.0 * tstack / STACK_LIMIT);
+        if (range < 3) mod += 10 * stat(b, u, 13);
+        if (b->vis < range) mod -= 50;
+        double hit = rnd(b) * 50 + ter + u->morale / 20.0 + stat(b, u, 11) + def;
+        if (range > stat(b, u, 14)) hit -= 15;
+        if (range > stat(b, u, 15)) hit -= 50;
+        if (hit > 100) hit = 100;
+        if (hit > 0) {
+            double dmg = (mod / 256.0 + 0.390625) * stat(b, u, 12) * u->hits / imax(1, stat(b, u, 1)) * hit / 256.0;
+            if (dmg > 0) total += dmg;
+        }
+        u->moves = imax(0, u->moves - soa_cint(stat(b, u, 5) * 0.5));
+        u->stamina = imax(0, soa_cint(u->stamina - rnd(b) * 2));
+        u->ammo = imax(0, u->ammo - 1);
+        shots++;
+    }
+    if (!shots) return 0;
+    int dealt = 0;
+    for (int i = 0; i < tgt.n; i++) {
+        bunit *v = &b->u[tgt.idx[i]];
+        int a = b->bless[v->side] + b->prayer[v->side];
+        int share = soa_cint(floor((20 + stat(b, v, 4) * 10 + ter - a + rnd(b) * 60 - def) / imax(5, ter + 50) * total));
+        if (share > 0) { dealt += imin(share, v->hits); damage(b, v, share, 0); }
+    }
+    say(b, "%s fires: %d Hits to %s.", b->s->bset.name[g->side], dealt, b->s->bset.name[tgt.side]);
+    return 1;
+}
+
+/* ---------------- hand to hand (9AA0h-B038h) ---------------- */
+
+static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced)
+{
+    group def;
+    hex_units(b, tx, ty, att->side, &def, 0);
+    if (!def.n || !att->n) return;
+    int ah = 0, as = 0, dh = 0, ds = 0;
+    for (int i = 0; i < att->n; i++) { bunit *u = &b->u[att->idx[i]]; ah += u->hits; as += stat(b, u, 6) * figures(b, u); }
+    for (int i = 0; i < def.n; i++)  { bunit *u = &b->u[def.idx[i]]; dh += u->hits; ds += stat(b, u, 6) * figures(b, u); }
+    double R = (double)(ah + as) / (dh + ds + 1);
+    if (R > 100) R = 100;
+    if (R < 0.01) R = 0.01;
+
+    /* the AI's choice of attack (9D60h) */
+    int G = b->caution[att->side];
+    double a = (24 - G + rnd(b) * 12) / (G + 12) * R;
+    int atype;
+    if (forced) atype = forced;
+    else if (a < 0.5 + rnd(b) * 0.5) { b->attempts++; return; }
+    else if (a < 1 + rnd(b)) atype = 1;
+    else if (a < 2 + rnd(b)) atype = 2;
+    else atype = 3;
+    static const char *const tname[4] = { "", "Hand", "Charge", "Overrun" };
+
+    double aArm = 0, aSk = 0, aPool = 0, dArm = 0, dSk = 0, dPool = 0;
+    int af = 0, df = 0;
+    double aMor = 0, dMor = 0;
+    for (int i = 0; i < att->n; i++) {
+        bunit *u = &b->u[att->idx[i]];
+        int f = figures(b, u); af += f;
+        int bonus = imin(10 * atype + 20, 10 * (stat(b, u, 10) + atype));
+        aArm += f * (10.0 * stat(b, u, 3) - (b->bless[u->side] + b->prayer[u->side]));
+        aSk += f * (u->morale / 10.0 + stat(b, u, 8) + bonus) - ((u->status & 2) ? 20.0 * f : 0);
+        aPool += (2 + R) * stat(b, u, 9) * (bonus + 100.0) * u->hits / (500.0 * imax(1, stat(b, u, 1)));
+        aMor += (double)u->morale * f + ((u->status & 1) ? 50.0 * f : 0) - ((u->status & 2) ? 50.0 * f : 0);
+    }
+    for (int i = 0; i < def.n; i++) {
+        bunit *u = &b->u[def.idx[i]];
+        int f = figures(b, u); df += f;
+        int bonus = imin(10 * atype + 20, 10 * (stat(b, u, 10) + atype));
+        dArm += f * (10.0 * stat(b, u, 3) - (b->bless[u->side] + b->prayer[u->side]));
+        if (u->status & 1) dArm -= 2.0 * f;
+        dSk += f * (u->morale / 10.0 + stat(b, u, 8) + bonus) - ((u->status & 2) ? 20.0 * f : 0);
+        dPool += 2.0 * stat(b, u, 9) * (bonus + 100.0) * u->hits / ((100 * R + 200) * imax(1, stat(b, u, 1)));
+        dMor += (double)u->morale * f + ((u->status & 1) ? 50.0 * f : 0) - ((u->status & 2) ? 50.0 * f : 0);
+    }
+    aArm /= imax(1, af); aSk /= imax(1, af); aMor /= imax(1, af);
+    dArm /= imax(1, df); dSk /= imax(1, df); dMor /= imax(1, df);
+    dArm += terrain_mod(b, att->x, att->y, tx, ty);
+
+    int tod = 0, toa = 0;
+    for (int i = 0; i < def.n; i++) {
+        bunit *u = &b->u[def.idx[i]];
+        double ch = imin(100, soa_cint(aSk - rnd(b) * 80 + dArm + 80));
+        int dmg = soa_cint((double)figures(b, u) / imax(1, df) * aPool * ch / 256);
+        if (dmg > 0) { tod += imin(dmg, u->hits); damage(b, u, dmg, 0); }
+        u->moves = imax(0, u->moves - 2);
+    }
+    for (int i = 0; i < att->n; i++) {
+        bunit *u = &b->u[att->idx[i]];
+        double ch = imin(100, soa_cint(dSk - rnd(b) * 80 + aArm + 60));
+        int dmg = soa_cint((double)figures(b, u) / imax(1, af) * dPool * ch / 256);
+        if (dmg > 0) { toa += imin(dmg, u->hits); damage(b, u, dmg, 0); }
+        if (atype == 1) u->moves = imax(0, u->moves - (stat(b, u, 5) / 2 + 1));
+        else u->moves = imax(0, u->moves - stat(b, u, 5) / 4);
+        u->stamina = imax(0, u->stamina - 5 * atype);
+    }
+    say(b, "%s %s Attack: %d Hits to %s, %d Hits to %s.", b->s->bset.name[att->side], tname[atype],
+        tod, b->s->bset.name[def.side], toa, b->s->bset.name[att->side]);
+
+    int alive_att = 0;
+    for (int i = 0; i < att->n; i++) alive_att += b->u[att->idx[i]].alive;
+    hex_units(b, tx, ty, att->side, &def, 0);
+    if (!alive_att) { say(b, "All Attackers Eliminated!"); return; }
+    if (!def.n) {   /* hex taken */
+        for (int i = 0; i < att->n; i++) if (b->u[att->idx[i]].alive) { b->u[att->idx[i]].x = tx; b->u[att->idx[i]].y = ty; b->u[att->idx[i]].status &= ~1; }
+        return;
+    }
+    /* AAFBh: does the defender hold? */
+    if (50 + dMor + 50 / R - rnd(b) * 100 >= aMor) return;
+    /* AC82h: retreat close to the direction of the attack */
+    int rd = dir;
+    for (int tries = 1; tries <= 8; tries++) {
+        rd = soa_cint(rd + (0.5 - rnd(b)) * tries);
+        rd = (rd + 12) % 6;
+        if (rd == 0) rd = 6;
+        int nx, ny, k = 100;
+        int c = step_cost(b, tx, ty, rd, k, &nx, &ny);
+        if (c < 0) continue;
+        int hs = hex_side(b, nx, ny);
+        if (hs >= 0 && !ally(hs, def.side)) continue;
+        say(b, "Units Retreating.");
+        for (int i = 0; i < def.n; i++) {
+            bunit *u = &b->u[def.idx[i]];
+            u->x = nx; u->y = ny; u->status &= ~3;
+        }
+        for (int i = 0; i < att->n; i++) if (b->u[att->idx[i]].alive) { b->u[att->idx[i]].x = tx; b->u[att->idx[i]].y = ty; }
+        return;
+    }
+}
+
+/* ---------------- Supply and Entrench (B213h, 4C14h) ---------------- */
+
+static int supply_units(soa_battle *b, const int *idx, int n, int per, int commit, double *cost)
+{
+    if (n <= 0) return SOA_BERR_NO_UNITS;
+    int side = b->u[idx[0]].side;
+    double chest = b->s->bset.gold[side], total = 0;
+    int done = 0;
+    for (int i = 0; i < n; i++) {
+        bunit *u = &b->u[idx[i]];
+        if (!u->alive || !ally(u->side, side)) continue;
+        int a = imin(per, 9 - u->ammo);
+        if (a <= 0) continue;
+        double c = (double)stat(b, u, 7) * figures(b, u) * a / 10.0;
+        if (c <= 0) continue;
+        if (c > chest - total) { if (!done) { if (cost) *cost = c; return SOA_BERR_FUNDS; } continue; }
+        total += c;
+        if (commit) {
+            u->ammo = imin(10, u->ammo + a);
+            u->morale = imin(150, u->morale + 5 * a);
+        }
+        done++;
+    }
+    if (cost) *cost = total;
+    if (commit) b->s->bset.gold[side] -= total;
+    return done ? 0 : SOA_BERR_NOTHING;
+}
+
+static void entrench_units(soa_battle *b, const int *idx, int n)
+{
+    for (int i = 0; i < n; i++) {
+        bunit *u = &b->u[idx[i]];
+        if (!u->alive || (u->status & 3)) continue;
+        u->moves = imax(0, soa_cint(u->moves - stat(b, u, 5) * 0.5));
+        u->status |= 1;
+    }
+    say(b, "Entrenching Units.");
+}
+
+/* ---------------- spells (6A5Ah-9C0Eh, SPELLS.md) ---------------- */
+
+static const char *const spell_names[3][12] = {
+    { "Grow", "Dry", "Light", "Wither", "Mud", "Vigor", "Rally", "Exhaust", "Heal", "Fear", "Bridge", "Tower" },
+    { "Vigor", "Light", "Rally", "Exhaust", "Bless", "Heal", "Fear", "Prayer", "Tower", "Quake", "Cure", "Disintegrate" },
+    { "Light", "Slow", "Confuse", "Fear", "Mud", "Bridge", "Haste", "Pyro", "Quake", "Teleport", "Disintegrate", "Gate" },
+};
+
+const char *soa_spell_name(int cls, int n)
+{
+    if (cls < 8 || cls > 10 || n < 1 || n > 12) return "?";
+    return spell_names[cls - 8][n - 1];
+}
+
+static int spell_power(int L)   /* 6A5Ah */
+{
+    int P = imin(L, 12);
+    if (L > 12) P += (imin(L, 36) - 12) / 2;
+    if (L > 36) P += (L - 36) / 3;
+    return P;
+}
+
+int soa_spells_known(const soa_state *s, int type, int spell_points)
+{
+    int rank = s->f.types[type][18], cls = rank >> 8, L = rank & 127;
+    if (cls < 8 || cls > 10) return 0;
+    return imin(L, 2 * spell_points);
+}
+
+static void each_in_hex(soa_battle *b, int x, int y, int (*fn)(soa_battle *, bunit *, int, int), int side, int v)
+{
+    for (int i = 0; i < b->nu; i++) {
+        bunit *u = &b->u[i];
+        if (u->alive && u->placed && u->x == x && u->y == y) fn(b, u, side, v);
+    }
+}
+
+static int fx_rally(soa_battle *b, bunit *u, int side, int v)
+{
+    (void)b; (void)side;
+    u->morale = imin(150, u->morale + v);
+    if (u->morale >= 75 && (u->status & 2)) u->status &= ~3;
+    return 0;
+}
+static int fx_vigor(soa_battle *b, bunit *u, int side, int v) { (void)b; (void)side; u->stamina = imin(100, u->stamina + v); return 0; }
+static int fx_fear(soa_battle *b, bunit *u, int side, int v)
+{
+    if (ally(u->side, side)) return 0;
+    u->morale = imax(-50, u->morale - v);
+    if (u->morale < 25 && !(u->status & 2)) { u->status = (u->status & ~3) | 2; say(b, "%s Dispersed.", b->s->f.name[u->type]); }
+    return 0;
+}
+static int fx_confuse(soa_battle *b, bunit *u, int side, int v)
+{
+    if (ally(u->side, side)) return 0;
+    if (u->morale - rnd(b) * v < 50) { u->status = 2; say(b, "%s Confused.", b->s->f.name[u->type]); }
+    return 0;
+}
+static int fx_exhaust(soa_battle *b, bunit *u, int side, int v) { (void)b; if (!ally(u->side, side)) u->stamina = imax(0, u->stamina - v); return 0; }
+static int fx_slow(soa_battle *b, bunit *u, int side, int v) { (void)b; if (!ally(u->side, side)) u->moves = soa_cint(u->moves * (100 - v) / 100.0); return 0; }
+static int fx_cure(soa_battle *b, bunit *u, int side, int v)
+{
+    if (!ally(u->side, side)) return 0;
+    int add = soa_cint(stat(b, u, 1) * v / 100.0);
+    int nh = imin(stat(b, u, 1), u->hits + add);
+    b->hitsnow[u->side] += nh - u->hits;
+    u->hits = nh;
+    return 0;
+}
+static int fx_disint(soa_battle *b, bunit *u, int side, int v) { (void)side; damage(b, u, v, 0); return 0; }
+static int fx_haste(soa_battle *b, bunit *u, int side, int v)
+{
+    (void)b;
+    if (u->side != side) return 0;
+    u->moves += soa_cint(u->moves * v / 100.0);
+    u->stamina -= v / 2;
+    if (u->stamina < 0) { damage(b, u, -u->stamina / 4 + 1, 0); u->stamina = 0; }
+    return 0;
+}
+
+/* range check in the missile metric: 3 x hexes - 1 against long range 3P + 6 */
+static int in_range(int P, int x0, int y0, int x1, int y1, int short_only)
+{
+    int r = imax(0, soa_hex_distance(x0, y0, x1, y1) * 3 - 1);
+    int lng = 3 * P + 6;
+    return r <= (short_only ? lng / 3 : lng);
+}
+
+/* returns 1 when the spell took effect */
+static int soa_battle_cast(soa_battle *b, int caster, int n, int tx, int ty)
+{
+    bunit *c = &b->u[caster];
+    int rank = stat(b, c, 18), cls = rank >> 8, L = rank & 127, P = spell_power(L);
+    if (cls < 8 || cls > 10 || !(c->status & 4) || n < 1 || n > soa_spells_known(b->s, c->type, c->ammo)) return 0;
+    const char *nm = soa_spell_name(cls, n);
+    int ok = 1, side = c->side;
+    if (!strcmp(nm, "Light")) {
+        b->vis = P + 8;
+        say(b, "Light Cast.");
+    } else if (!strcmp(nm, "Bless") || !strcmp(nm, "Prayer")) {
+        int v = imin(100, soa_cint(10 + rnd(b) * P * 2));
+        int *slot = nm[0] == 'B' ? &b->bless[side] : &b->prayer[side];
+        *slot = imin(100, v + *slot);
+        say(b, "%s Cast.", nm);
+    } else if (!strcmp(nm, "Rally")) {
+        int v = cls == 8 ? imin(100, soa_cint(10 + rnd(b) * P * 2)) : imin(100, soa_cint(15 + rnd(b) * P * 5));
+        each_in_hex(b, c->x, c->y, fx_rally, side, v);
+        say(b, "Units Rallied.");
+    } else if (!strcmp(nm, "Vigor")) {
+        int v = cls == 8 ? imin(100, soa_cint(10 + rnd(b) * P * 3)) : imin(100, soa_cint(20 + rnd(b) * P * 5));
+        each_in_hex(b, c->x, c->y, fx_vigor, side, v);
+        say(b, "Units Envigored.");
+    } else if (!strcmp(nm, "Heal")) {
+        bunit *best = NULL;
+        for (int i = 0; i < b->nu; i++) {
+            bunit *u = &b->u[i];
+            if (u->alive && u->placed && u->x == c->x && u->y == c->y && u->side == side &&
+                (!best || stat(b, u, 1) - u->hits > stat(b, best, 1) - best->hits)) best = u;
+        }
+        if (best) {
+            int v = cls == 8 ? soa_cint((rnd(b) + 1) * P + 2) : soa_cint((rnd(b) + 2) * P + 4);
+            int nh = imin(stat(b, best, 1), best->hits + v);
+            say(b, "%s Healed %d hits.", b->s->f.name[best->type], nh - best->hits);
+            b->hitsnow[best->side] += nh - best->hits;
+            best->hits = nh;
+        } else ok = 0;
+    } else if (!strcmp(nm, "Cure")) {
+        int v = imin(100, soa_cint(P * (0.75 + 0.75 * rnd(b))));
+        each_in_hex(b, c->x, c->y, fx_cure, side, v);
+        say(b, "Cure spell cast.");
+    } else if (!strcmp(nm, "Haste")) {
+        int w = 0;
+        for (int i = 0; i < b->nu; i++) {
+            bunit *u = &b->u[i];
+            if (u->alive && u->placed && u->x == c->x && u->y == c->y && u->side == side) w += stat(b, u, 6) * figures(b, u);
+        }
+        int v = imin(100, soa_cint(20.0 * P / imax(1, w) + 20));
+        each_in_hex(b, c->x, c->y, fx_haste, side, v);
+        say(b, "Units Hasted.");
+    } else if (!strcmp(nm, "Gate")) {
+        if (b->nu >= MAXU) ok = 0;
+        else {   /* 8EB6h: a type 110-113 unit appears beside the caster */
+            bunit *u = &b->u[b->nu++];
+            memset(u, 0, sizeof *u);
+            u->type = 110 + soa_cint(rnd(b)) + (L > 36 ? 2 : 0);
+            u->side = side; u->alive = 1; u->placed = 1; u->x = c->x; u->y = c->y;
+            u->hits = stat(b, u, 1); u->moves = 0; u->stamina = 100; u->morale = 150; u->ammo = 9;
+            b->hits0[side] += u->hits;
+            say(b, "Unit Gated.");
+        }
+    } else {   /* spells aimed at a hex */
+        int short_only = !strcmp(nm, "Disintegrate");
+        if (hex_side(b, tx, ty) < 0 && strcmp(nm, "Mud") && strcmp(nm, "Dry") && strcmp(nm, "Grow") &&
+            strcmp(nm, "Wither") && strcmp(nm, "Bridge") && strcmp(nm, "Tower") && strcmp(nm, "Teleport")) ok = 0;
+        else if (!in_range(P, c->x, c->y, tx, ty, short_only)) ok = 0;
+        else if (!strcmp(nm, "Fear")) {
+            int v = cls == 8 ? soa_cint(20 + 4 * P * rnd(b)) : cls == 9 ? soa_cint(20 + 3 * P * rnd(b)) : soa_cint(15 + 5 * P * rnd(b));
+            each_in_hex(b, tx, ty, fx_fear, side, v);
+            say(b, "Units Frightened.");
+        } else if (!strcmp(nm, "Confuse")) {
+            each_in_hex(b, tx, ty, fx_confuse, side, 5 * P);
+            say(b, "Units Confused.");
+        } else if (!strcmp(nm, "Exhaust")) {
+            each_in_hex(b, tx, ty, fx_exhaust, side, soa_cint(2 * P * rnd(b) + 20));
+            say(b, "Units Exhausted.");
+        } else if (!strcmp(nm, "Slow")) {
+            each_in_hex(b, tx, ty, fx_slow, side, imin(80, soa_cint(4 * P * rnd(b) + 25)));
+            say(b, "Units Slowed.");
+        } else if (!strcmp(nm, "Pyro")) {
+            int radius = P / 6;
+            int dealt = 0;
+            for (int i = 0; i < b->nu; i++) {
+                bunit *u = &b->u[i];
+                if (!u->alive || !u->placed || ally(u->side, side)) continue;
+                if (soa_hex_distance(u->x, u->y, tx, ty) > radius) continue;
+                int h = soa_cint((0.25 + 0.25 * rnd(b)) * P);
+                dealt += imin(h, u->hits);
+                damage(b, u, h, 0);
+            }
+            say(b, "Pyro: %d Hits.", dealt);
+        } else if (!strcmp(nm, "Disintegrate")) {
+            int D = soa_cint(2 * P * rnd(b) + 10);
+            for (int l = 1; l < 4; l++) {   /* walls and blocks up to D/20 high are destroyed */
+                int t = b->map[l][ty][tx] >> 8;
+                if (t >= 16 && t <= 19 && t - 15 <= D / 20) b->map[l][ty][tx] = 0;
+            }
+            int city = b->s->bset.city;
+            if (city >= 0 && city < SOA_CITIES && (b->map[1][ty][tx] >> 8 == 9 || b->map[2][ty][tx] >> 8 == 9)) {
+                if (rnd(b) * 100 < 4 * D && b->s->t[T_DEVEL][SEC_STRUCT][city] > 0) b->s->t[T_DEVEL][SEC_STRUCT][city]--;
+                if (rnd(b) * 100 < 3 * D && b->s->t[T_DEVEL][SEC_FORT][city] > 0) b->s->t[T_DEVEL][SEC_FORT][city]--;
+            }
+            each_in_hex(b, tx, ty, fx_disint, side, D);
+            say(b, "Disintegrate: %d Hits.", D);
+        } else if (!strcmp(nm, "Quake")) {
+            int radius = cls == 9 ? soa_cint(0.25 * P * rnd(b) + 1) : soa_cint(P / 5.0 * rnd(b) + 1);
+            for (int i = 0; i < b->nu; i++) {
+                bunit *u = &b->u[i];
+                if (u->alive && u->placed && soa_hex_distance(u->x, u->y, tx, ty) <= radius)
+                    damage(b, u, soa_cint(rnd(b) * P), 0);
+            }
+            say(b, "Earthquake Cast.");
+        } else if (!strcmp(nm, "Mud") || !strcmp(nm, "Dry") || !strcmp(nm, "Grow") || !strcmp(nm, "Wither")) {
+            int want = (!strcmp(nm, "Mud") || !strcmp(nm, "Dry")) ? 3 : 1;   /* Mud, or Brush/Forest */
+            int grow = !strcmp(nm, "Mud") || !strcmp(nm, "Grow");
+            int done = 0;
+            for (int l = 1; l < 4 && !done; l++) {
+                int t = b->map[l][ty][tx] >> 8, a = b->map[l][ty][tx] & 15;
+                if ((want == 3 && t == 3) || (want == 1 && (t == 1 || t == 2))) {
+                    a = grow ? imin(15, a + 1 + soa_cint(P * rnd(b) / 4)) : a - 1 - soa_cint(P * rnd(b) / 4);
+                    b->map[l][ty][tx] = a < 0 ? 0 : (t << 8) + a;
+                    done = 1;
+                }
+            }
+            if (!done && grow && want == 3)
+                for (int l = 1; l < 4 && !done; l++)
+                    if (!b->map[l][ty][tx]) { b->map[l][ty][tx] = 0x300 + imin(15, 1 + soa_cint(P * rnd(b) / 4)); done = 1; }
+            if (!done) ok = 0;
+            else say(b, "%s.", grow ? (want == 3 ? "Create Mud" : "Plant Growth") : (want == 3 ? "Dry ground" : "Plants Wither"));
+        } else if (!strcmp(nm, "Bridge")) {   /* 8B57h: a path across the river, short range */
+            if (!in_range(P, c->x, c->y, tx, ty, 1)) ok = 0;
+            else {
+                int used[7] = { 0 }, river = 0, free_layer = 0;
+                for (int l = 1; l < 4; l++) {
+                    int t, a, bb; cell_split(b->map[l][ty][tx], &t, &a, &bb);
+                    if (t > 5 && t < 21) { ok = 0; break; }
+                    if (t > 20) { river = 1; if (a >= 1 && a <= 6) used[a] = 1; if (bb >= 1 && bb <= 6) used[bb] = 1; }
+                    if (!t && !free_layer) free_layer = l;
+                }
+                if (ok && river && free_layer) {
+                    int e1 = 0, e2 = 0;
+                    for (int dd = 1; dd <= 6; dd++) if (!used[dd]) { if (!e1) e1 = dd; else if (!e2 && dd != e1) e2 = dd; }
+                    b->map[free_layer][ty][tx] = 0xC00 + (e2 << 4) + e1;
+                    say(b, "Bridge Placed.");
+                } else ok = 0;
+            }
+        } else if (!strcmp(nm, "Tower")) {    /* 8D45h: a fort on open ground */
+            int t0, a0, b0; cell_split(b->map[0][ty][tx], &t0, &a0, &b0);
+            int layer = 0;
+            if (!in_range(P, c->x, c->y, tx, ty, 0) || (a0 > 1 && t0 != 5 && t0 != 1)) ok = 0;
+            else {
+                for (int l = 3; l >= 1; l--) {
+                    int t = b->map[l][ty][tx] >> 8;
+                    if ((t > 5 && t < 9) || (t > 15 && t < 19) || t > 21) { ok = 0; break; }
+                    if (!t) layer = l;
+                }
+                if (ok && !layer) layer = 1;
+                if (ok) {
+                    int v = cls == 8 ? (P - 12) / 6 : (P - 9) / 5;
+                    b->map[layer][ty][tx] = 0x700 + (v > 0 ? v : 0);
+                    say(b, "Tower Placed.");
+                }
+            }
+        } else if (!strcmp(nm, "Teleport")) { /* 933Eh: the caster's hex jumps to an empty or friendly hex */
+            int hs = hex_side(b, tx, ty);
+            if (!in_range(P, c->x, c->y, tx, ty, 0) || (tx == c->x && ty == c->y) || (hs >= 0 && !ally(hs, side)) ||
+                stack_points(b, tx, ty) + stack_points(b, c->x, c->y) > STACK_LIMIT) ok = 0;
+            else {
+                int ox = c->x, oy = c->y;
+                for (int i = 0; i < b->nu; i++) {
+                    bunit *u = &b->u[i];
+                    if (u->alive && u->placed && u->x == ox && u->y == oy && u->side == side) { u->x = tx; u->y = ty; u->status &= ~1; }
+                }
+                say(b, "Units Teleported.");
+            }
+        } else ok = 0;
+    }
+    if (!ok) { say(b, "%s spell failure.", nm); return 0; }
+    /* 72C8h: the cost */
+    c->moves = imax(0, c->moves - soa_cint(stat(b, c, 5) * 2 / 3.0));
+    c->ammo = imax(0, soa_cint(c->ammo - n * 0.5));
+    c->status &= ~4;
+    return 1;
+}
+
+/* 6B72h-7124h: the computer's choice of spell for one caster */
+static int ai_pick_spell(soa_battle *b, bunit *c, int have_target, int mor, int sta)
+{
+    int rank = stat(b, c, 18), cls = rank >> 8;
+    int N = soa_spells_known(b->s, c->type, c->ammo);
+    int fresh = b->attempts == 0;
+    int own_city = b->s->bset.city >= 0 && b->s->v10[ROW_STATUS][b->s->bset.city] < 100;
+    double r;
+#define PICK(cond, prob, need, spell) do { r = rnd(b); if ((cond) && r < (prob) && N >= (need)) return (spell); } while (0)
+    if (cls == 8) {
+        PICK(!have_target, 0.25, 3, 3);
+        PICK(have_target && sta < 75, 0.2, 6, 6);
+        PICK(have_target && mor < 75, 0.25, 7, 7);
+        PICK(have_target, 0.35, 10, 10);
+        PICK(have_target, 0.4, 5, 5);
+        PICK(have_target, 0.45, 8, 8);
+    } else if (cls == 9) {
+        PICK(fresh, 0.5, 12, 12);
+        PICK(own_city && fresh, 0.35, 11, 11);
+        PICK(have_target, 0.5, 7, 7);
+        PICK(have_target, 0.25, 4, 4);
+        PICK(1, 0.3, 8, 8);
+        PICK(have_target, 0.35, 5, 5);
+        PICK(mor < 75, 0.5, 3, 3);
+        PICK(have_target && sta < 75, 0.5, 1, 1);
+    } else if (cls == 10) {
+        PICK(1, 0.25, 12, 12);
+        PICK(!have_target, 0.25, 1, 1);
+        PICK(fresh, 0.25, 11, 11);
+        PICK(own_city && fresh, 0.25, 9, 9);
+        PICK(have_target, 0.4, 4, 4);
+        PICK(1, 0.4, 8, 8);
+        PICK(have_target, 0.5, 5, 5);
+        PICK(have_target, 0.5, 2, 2);
+        PICK(have_target, 0.5, 3, 3);
+        PICK(fresh, 0.5, 7, 7);
+    }
+#undef PICK
+    return 0;
+}
+
+static int ai_cast(soa_battle *b, group *g, int have_target, int tx, int ty, int mor)
+{
+    int cast = 0, sta = 0;
+    for (int i = 0; i < g->n; i++) sta += b->u[g->idx[i]].stamina;
+    sta = g->n ? sta / g->n : 0;
+    for (int i = 0; i < g->n; i++) {
+        bunit *c = &b->u[g->idx[i]];
+        int cls = stat(b, c, 18) >> 8;
+        if (cls < 8 || cls > 10 || !(c->status & 4) || c->ammo <= 0 || !c->alive) continue;
+        int n = ai_pick_spell(b, c, have_target, mor, sta);
+        if (n) {
+            say(b, "%s casts %s.", b->s->f.name[c->type], soa_spell_name(cls, n));
+            cast |= soa_battle_cast(b, g->idx[i], n, tx, ty);
+        }
+    }
+    return cast;
+}
+
+/* ---------------- the AI (369Bh-5AC4h) ---------------- */
+
+static int find_target(soa_battle *b, const group *g, int cautious, int *tx, int *ty)
+{
+    double bestE = cautious ? 1e30 : -1;
+    int bestD = 99999, found = 0;
+    int vis = imax(3, b->vis);
+    for (int i = 0; i < b->nu; i++) {
+        bunit *u = &b->u[i];
+        if (!u->alive || !u->placed || ally(u->side, g->side)) continue;
+        int d = 3 * soa_hex_distance(g->x, g->y, u->x, u->y);
+        if (d > vis * 3 && found) continue;
+        group e; hex_units(b, u->x, u->y, g->side, &e, 0);
+        double S = 0;
+        for (int j = 0; j < e.n; j++) S += b->u[e.idx[j]].hits;
+        double E = S * (0.75 + 0.5 * rnd(b));
+        int better = cautious ? E < bestE : E > bestE;
+        if (!found || (better && d - bestD < 5 * rnd(b) * rnd(b))) {
+            bestE = E; bestD = d; *tx = u->x; *ty = u->y; found = 1;
+        }
+    }
+    return found;
+}
+
+static void move_group(soa_battle *b, group *g, int gx, int gy, int force, int flee_from_x, int flee_from_y, int flee)
+{
+    int k = group_k(b, g);
+    int budget = group_moves(b, g);
+    if (force) budget = soa_cint(budget * 1.5);
+    int spent = 0;
+    while (spent < budget) {
+        int dir = flee ? opposite(dir_toward(g->x, g->y, flee_from_x, flee_from_y)) : dir_toward(g->x, g->y, gx, gy);
+        if (!dir) break;
+        int moved = 0;
+        for (int tries = 0; tries < 6 && !moved; tries++) {
+            int d2 = tries ? ((dir - 1 + (tries % 2 ? tries / 2 + 1 : 6 - tries / 2)) % 6) + 1 : dir;
+            int nx, ny;
+            int c = step_cost(b, g->x, g->y, d2, k, &nx, &ny);
+            if (c < 0) continue;
+            int hs = hex_side(b, nx, ny);
+            if (hs >= 0 && !ally(hs, g->side)) continue;
+            int sp = 0;
+            for (int i = 0; i < g->n; i++) { bunit *u = &b->u[g->idx[i]]; sp += soa_cint((double)stat(b, u, 6) * stat(b, u, 0) * u->hits / imax(1, stat(b, u, 1))); }
+            if (hs >= 0 && stack_points(b, nx, ny) + sp > STACK_LIMIT) continue;
+            if (!flee && soa_hex_distance(nx, ny, gx, gy) >= soa_hex_distance(g->x, g->y, gx, gy) && tries) continue;
+            for (int i = 0; i < g->n; i++) { bunit *u = &b->u[g->idx[i]]; u->x = nx; u->y = ny; u->status &= ~1; }
+            g->x = nx; g->y = ny;
+            spent += c; moved = 1;
+        }
+        if (!moved || (g->x == gx && g->y == gy)) break;
+    }
+    for (int i = 0; i < g->n; i++) {
+        bunit *u = &b->u[g->idx[i]];
+        u->moves = imax(0, u->moves - spent);
+        if (force) u->morale = imax(-50, u->morale - 10 * spent / imax(1, stat(b, u, 5)));
+    }
+}
+
+static void ai_group(soa_battle *b, group *g)
+{
+    int s = g->side;
+    /* 468Fh: caution */
+    int own = b->hitsnow[s] + b->hitsnow[(s + 2) & 3], own0 = b->hits0[s] + b->hits0[(s + 2) & 3];
+    int en = b->hitsnow[(s + 1) & 3] + b->hitsnow[(s + 3) & 3], en0 = b->hits0[(s + 1) & 3] + b->hits0[(s + 3) & 3];
+    int ownpct = soa_cint(own * 100.0 / imax(1, own0)), enpct = soa_cint(en * 100.0 / imax(1, en0));
+    int adj = soa_cint((enpct - ownpct) / 5.0 - b->turn / 2);
+    int mor = group_morale(b, g);
+    int G = soa_cint(b->caution[s] - mor / 50.0 + adj + stat(b, &b->u[g->idx[0]], 2));
+    if (ownpct < 50) G += 3;
+    if (ownpct < 25) G += 3;
+    if (ownpct < 10) G += 4;
+    G = clampi(G, -10, 20);
+    b->caution[s] = b->caution[s];   /* the per-side base stays; G is per group */
+
+    int tx = 12, ty = 12;
+    if (!find_target(b, g, G >= 5, &tx, &ty)) return;
+    int dist = soa_hex_distance(g->x, g->y, tx, ty);
+    int d = 3 * dist;
+
+    /* 51D5h: a group may break and run */
+    if (20 - rnd(b) * 30 > mor) {
+        say(b, "%s units flee.", b->s->bset.name[s]);
+        move_group(b, g, 12, 12, 0, tx, ty, 1);
+        return;
+    }
+    /* 391Eh: where to head, a blend of target and the map centre */
+    int gx = tx, gy = ty;
+    if (b->s->bset.city >= 0) {
+        if (G < 10) { gx = soa_cint(((10 - G) * tx + 12.0 * G) / 10); gy = soa_cint(((10 - G) * ty + 12.0 * G) / 10); }
+        else { gx = 12; gy = 12; }
+    } else if (dist > 0 && dist < 15 - G * 0.5) {
+        if (G > 5) { gx = soa_cint(((15 - G) * tx + 12.0 * G - 60) / 10); gy = soa_cint(((15 - G) * ty + 12.0 * G - 60) / 10); }
+    } else { gx = 12; gy = 12; }
+    gx = clampi(gx, 0, BM - 1); gy = clampi(gy, 0, BM - 1);
+
+    int T = 0;   /* threat estimate (B03Bh), approx. */
+    if (dist == 1 && 2 * G - 10 * b->attempts < T + 10 && d <= G / 2 + 5 + 3) {
+        melee(b, g, tx, ty, dir_toward(g->x, g->y, tx, ty), 0);
+        return;
+    }
+    /* B213h: the side's first decision of the turn tops up ammunition (5 a unit) */
+    if (!b->opened[s]) { b->opened[s] = 1; supply_units(b, g->idx, g->n, 5, 1, NULL); }
+    /* 4D22h / 4918h: casters work their spells before anything else */
+    if (ai_cast(b, g, 1, tx, ty, mor)) return;
+    int shoot = 0;
+    for (int i = 0; i < g->n; i++) if (can_fire(b, &b->u[g->idx[i]])) shoot = 1;
+    if (shoot) {
+        int sr = 0;
+        for (int i = 0; i < g->n; i++) sr = imax(sr, stat(b, &b->u[g->idx[i]], 14));
+        int F = soa_cint(sr + rnd(b) * (G / 2.0 + 5));
+        int range = imax(0, d - 1);
+        if (range > 0 && range <= F && fire(b, g, tx, ty)) return;
+    }
+    if (dist == 1) {   /* adjacent and no shot: attack */
+        melee(b, g, tx, ty, dir_toward(g->x, g->y, tx, ty), 0);
+        return;
+    }
+    int force = 50 + 50 * rnd(b) > mor + 50;   /* 4A1Eh, approx. threshold */
+    move_group(b, g, gx, gy, force, 0, 0, 0);
+    /* arriving next to the enemy with moves left: attack */
+    if (group_moves(b, g) > 0 && soa_hex_distance(g->x, g->y, tx, ty) == 1 && G < 10)
+        melee(b, g, tx, ty, dir_toward(g->x, g->y, tx, ty), 0);
+}
+
+static void ai_side(soa_battle *b, int side)
+{
+    int order = (int)(rnd(b) * 4);   /* 335Ch: four sweep orders */
+    for (int pass = 0; pass < 2; pass++)
+        for (int yy = 0; yy < BM; yy++)
+            for (int xx = 0; xx < BM; xx++) {
+                int x = (order & 1) ? BM - 1 - xx : xx;
+                int y = (order & 2) ? BM - 1 - yy : yy;
+                /* 346Eh: a group = units of this side in the hex sharing field 2, with moves */
+                group g; g.n = 0; g.x = x; g.y = y; g.side = side;
+                int key = -9999, sp = 0;
+                for (int i = 0; i < b->nu; i++) {
+                    bunit *u = &b->u[i];
+                    if (!u->alive || !u->placed || u->side != side || u->x != x || u->y != y || u->moves < 1) continue;
+                    if (key == -9999) key = stat(b, u, 2);
+                    if (stat(b, u, 2) != key) continue;
+                    sp += stat(b, u, 6) * figures(b, u);
+                    if (g.n && sp > STACK_LIMIT) break;
+                    g.idx[g.n++] = i;
+                }
+                if (!g.n) continue;
+                b->attempts = pass;
+                ai_group(b, &g);
+                if (b->ended) return;
+            }
+}
+
+static int alliance_alive(const soa_battle *b, int side)
+{
+    for (int i = 0; i < b->nu; i++) if (b->u[i].alive && b->u[i].placed && ally(b->u[i].side, side)) return 1;
+    return 0;
+}
+
+/* ---------------- running a battle ---------------- */
+
+static int load_map(soa_battle *b, const char *dir, const char *name)
+{
+    char path[512];
+    int ok = 0;
+    for (int pass = 0; pass < 6 && !ok; pass++) {
+        char fn[64];
+        snprintf(fn, sizeof fn, "%s.HTZ", name);
+        for (char *p = fn; *p; p++) {
+            if (pass % 3 == 1 && *p >= 'A' && *p <= 'Z') *p = (char)(*p + 32);
+            if (pass % 3 == 2 && *p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
+        }
+        snprintf(path, sizeof path, "%s/%s%s", dir, pass < 3 ? "TERRAIN/" : "", fn);
+        FILE *fp = fopen(path, "rb");
+        if (!fp) { snprintf(path, sizeof path, "%s/%s%s", dir, pass < 3 ? "terrain/" : "", fn); fp = fopen(path, "rb"); }
+        if (!fp) continue;
+        unsigned char buf[7 + 4608];
+        size_t n = fread(buf, 1, sizeof buf, fp);
+        fclose(fp);
+        if (n < sizeof buf || buf[0] != 0xFD) continue;
+        for (int i = 0; i < 4 * BM * BM; i++) {
+            int v = buf[7 + 2 * i] | (buf[8 + 2 * i] << 8);
+            if (v > 0x7fff) v -= 0x10000;
+            b->map[i / (BM * BM)][(i / BM) % BM][i % BM] = v;
+        }
+        ok = 1;
+    }
+    return ok ? 0 : -1;
+}
+
+/* 065Eh-0B6Fh: a city's walls and buildings follow its Structure and Fortification levels */
+static void city_features(soa_battle *b)
+{
+    int c = b->s->bset.city;
+    if (c < 0 || c >= SOA_CITIES) return;
+    int st = b->s->t[T_DEVEL][SEC_STRUCT][c], fo = b->s->t[T_DEVEL][SEC_FORT][c];
+    for (int l = 1; l < 4; l++)
+        for (int y = 0; y < BM; y++)
+            for (int x = 0; x < BM; x++) {
+                int *cell = &b->map[l][y][x], t, a, bb;
+                cell_split(*cell, &t, &a, &bb);
+                int low = a + (bb << 4);
+                if (t == 8) *cell = 0x800 + (int)floor(fo / 5.0);
+                else if (t == 18) *cell = fo < 1 ? 0 : ((18 - (fo < 3) - (fo < 6)) << 8) + low;
+                else if (t == 17) *cell = fo < 2 ? 0 : ((17 - (fo < 5) - (fo < 8)) << 8) + low;
+                else if (t == 16) *cell = fo < 4 ? 0 : ((16 - (fo < 7) - (fo < 10)) << 8) + low;
+                else if (t == 6) {
+                    static const int need[5] = { 5, 4, 3, 2, 0 }, div10[5] = { 10, 7, 5, 3, 2 }, top[5] = { 2, 3, 3, 4, 4 };
+                    if (a > 4) continue;
+                    if (st < need[a]) { *cell = 0; continue; }
+                    *cell = 0x600 + clampi(soa_cint(st / (double)div10[a]), 0, top[a]);
+                }
+            }
+}
+
+/* ---------------- running a battle (0B6Fh-3438h) ---------------- */
+
+soa_battle *soa_battle_begin(soa_state *s, const soa_data *d, const soa_io *io, int human_side)
+{
+    soa_battle *b = calloc(1, sizeof *b);
+    if (!b) return NULL;
+    b->s = s; b->d = d; b->io = io;
+    b->human = human_side;
+    soa_battle_setup *bs = &s->bset;
+    snprintf(b->map_name, sizeof b->map_name, "%s", bs->map[0] ? bs->map : "Plain");
+    if (load_map(b, d->dir, b->map_name)) {
+        soa_debugf(io, "battle map %s.HTZ not found, using PLAIN", b->map_name);
+        snprintf(b->map_name, sizeof b->map_name, "Plain");
+        if (load_map(b, d->dir, "PLAIN")) { free(b); return NULL; }
+    }
+    city_features(b);
+    b->vis = bs->visibility > 0 ? bs->visibility : 24;
+    for (int sd = 0; sd < 4; sd++) {
+        b->caution[sd] = bs->caution[sd];
+        b->radius[sd] = bs->radius[sd] ? bs->radius[sd] : 6;
+        b->weight[sd] = bs->weight[sd] ? bs->weight[sd] : 100;
+    }
+    for (int e = 0; e < bs->n; e++) bs->e[e].done = 0;
+    say(b, "BATTLE on %s: %s", b->map_name, bs->name[3]);
+    b->turn = 0;
+    for (int sd = 0; sd < 4; sd++) deploy_side(b, sd);
+    score(b);
+    b->turn = 1;
+    b->side = -1;
+    return b;
+}
+
+void soa_battle_free(soa_battle *b) { free(b); }
+
+static void check_end(soa_battle *b)
+{
+    if (!alliance_alive(b, 1) || !alliance_alive(b, 0)) b->ended = 1;
+    if (b->turn > 24) b->ended = 1;
+}
+
+/* the computer quits when an alliance is down to 10% after the quit turn (3171h, simplified) */
+static void computer_quit_check(soa_battle *b)
+{
+    score(b);
+    int pp = soa_cint(100.0 * (b->hitsnow[3] + b->hitsnow[1]) / imax(1, b->hits0[3] + b->hits0[1]));
+    int ep = soa_cint(100.0 * (b->hitsnow[0] + b->hitsnow[2]) / imax(1, b->hits0[0] + b->hits0[2]));
+    if (b->human < 0 && b->turn >= b->s->bset.quit_turn && (pp <= 10 || ep <= 10)) b->ended = 1;
+    if (b->human >= 0 && ep <= 0) b->ended = 1;
+}
+
+static void finish_side(soa_battle *b)
+{
+    if (b->side >= 0) recover_side(b, b->side);
+    check_end(b);
+}
+
+/* runs computer sides until the human side is to move (returns 1) or the battle is over (0) */
+int soa_battle_advance(soa_battle *b)
+{
+    soa_battle_setup *bs = &b->s->bset;
+    while (!b->ended) {
+        int next = b->side + 1;
+        if (next > 3) {
+            next = 0;
+            computer_quit_check(b);
+            b->turn++;
+            check_end(b);
+            if (b->ended) break;
+        }
+        b->side = next;
+        if (!bs->name[b->side][0]) continue;
+        b->opened[b->side] = 0;
+        deploy_side(b, b->side);
+        score(b);
+        if (b->side == b->human) return 1;
+        ai_side(b, b->side);
+        finish_side(b);
+    }
+    return 0;
+}
+
+int soa_battle_end_turn(soa_battle *b)
+{
+    if (b->ended) return 0;
+    finish_side(b);
+    return soa_battle_advance(b);
+}
+
+/* AutoMV: the computer plays the rest of the human side's turn with this strategy
+   (0 Fanatic, 1 Attack, 2 Moderate, 3 Defense) */
+void soa_battle_automove(soa_battle *b, int strategy)
+{
+    if (b->ended || b->side < 0) return;
+    b->caution[b->side] = 5 * clampi(strategy, 0, 3);
+    ai_side(b, b->side);
+}
+
+int soa_battle_can_quit(const soa_battle *b)
+{
+    int ep = soa_cint(100.0 * (b->hitsnow[0] + b->hitsnow[2]) / imax(1, b->hits0[0] + b->hits0[2]));
+    return b->turn >= b->s->bset.quit_turn || ep <= 10;
+}
+
+/* Quit (1039h). Before the quit turn, with the enemy above 10%, it is a retreat: your
+   side's and your ally's victory points are halved (11B1h). */
+void soa_battle_quit(soa_battle *b)
+{
+    score(b);
+    if (!soa_battle_can_quit(b)) {
+        say(b, "RETREAT from Battle.");
+        b->vp[3] = soa_cint(b->vp[3] * 0.5);
+        b->vp[1] = soa_cint(b->vp[1] * 0.5);
+        b->quit = 2;
+    } else b->quit = 1;
+    b->ended = 1;
+}
+
+int soa_battle_result_get(soa_battle *b, soa_battle_result *res)
+{
+    if (b->quit != 2) score(b);
+    memset(res, 0, sizeof *res);
+    for (int sd = 0; sd < 4; sd++) { res->vp[sd] = b->vp[sd]; res->hits0[sd] = b->hits0[sd]; res->hits[sd] = b->hitsnow[sd]; }
+    res->score = soa_battle_side_score(b, 3);
+    res->turns = b->turn > 24 ? 24 : b->turn;
+    for (int i = 0; i < b->nu && res->n < MAXU; i++) {
+        bunit *u = &b->u[i];
+        if (u->side != 3) continue;
+        res->type[res->n] = u->type;
+        res->hits_left[res->n] = u->alive ? u->hits : 0;
+        res->n++;
+    }
+    say(b, "Battle over after %d turns: %s (%d)", res->turns, soa_victory_name(res->score), res->score);
+    return b->ended;
+}
+
+int soa_battle_run(soa_state *s, const soa_data *d, const soa_io *io, soa_battle_result *res)
+{
+    soa_battle *b = soa_battle_begin(s, d, io, -1);
+    if (!b) return -1;
+    soa_battle_advance(b);
+    if (res) soa_battle_result_get(b, res);
+    free(b);
+    return 0;
+}
+
+/* ---------------- queries and orders for a front end ---------------- */
+
+void soa_battle_get_info(const soa_battle *b, soa_battle_info *in)
+{
+    memset(in, 0, sizeof *in);
+    in->turn = b->turn; in->side = b->side; in->human_side = b->human; in->ended = b->ended;
+    in->visibility = b->vis; in->quit_turn = b->s->bset.quit_turn; in->can_quit = soa_battle_can_quit(b);
+    for (int sd = 0; sd < 4; sd++) {
+        in->vp[sd] = b->vp[sd]; in->hits[sd] = b->hitsnow[sd]; in->hits0[sd] = b->hits0[sd];
+        in->bless[sd] = b->bless[sd]; in->prayer[sd] = b->prayer[sd]; in->gold[sd] = b->s->bset.gold[sd];
+        in->army[sd] = b->s->bset.name[sd];
+    }
+    in->map = b->map_name;
+    in->units = b->nu;
+}
+
+int soa_battle_unit(const soa_battle *b, int i, soa_bunit_info *o)
+{
+    if (i < 0 || i >= b->nu) return -1;
+    const bunit *u = &b->u[i];
+    memset(o, 0, sizeof *o);
+    o->type = u->type; o->side = u->side; o->x = u->x; o->y = u->y; o->alive = u->alive && u->placed;
+    o->hits = u->hits; o->max_hits = stat(b, u, 1); o->men = figures(b, u);
+    o->moves = u->moves; o->max_moves = stat(b, u, 5);
+    o->stamina = u->stamina; o->morale = u->morale; o->ammo = u->ammo; o->status = u->status;
+    int rank = stat(b, u, 18);
+    o->cls = rank >> 8; o->level = rank & 127;
+    o->spells = soa_spells_known(b->s, u->type, u->ammo);
+    o->can_cast = o->cls >= 8 && o->cls <= 10 && (u->status & 4) && o->spells > 0 && u->moves >= o->max_moves / 2;
+    o->can_fire = can_fire(b, u) && u->moves >= 2;
+    o->range_short = stat(b, u, 14); o->range_medium = stat(b, u, 15); o->range_long = stat(b, u, 16);
+    o->name = b->s->f.name[u->type];
+    return 0;
+}
+
+int soa_battle_units_at(const soa_battle *b, int x, int y, int *out, int max)
+{
+    int n = 0;
+    for (int i = 0; i < b->nu && n < max; i++)
+        if (b->u[i].alive && b->u[i].placed && b->u[i].x == x && b->u[i].y == y) out[n++] = i;
+    return n;
+}
+
+int soa_battle_cell(const soa_battle *b, int layer, int x, int y)
+{
+    if (layer < 0 || layer > 3 || x < 0 || y < 0 || x >= BM || y >= BM) return 0;
+    return b->map[layer][y][x];
+}
+
+int soa_battle_elevation(const soa_battle *b, int x, int y)
+{
+    if (x < 0 || y < 0 || x >= BM || y >= BM) return 0;
+    return elevation(b, x, y);
+}
+
+const char *soa_terrain_name(int layer, int type)
+{
+    static const char *const base[6] = { "Water", "Plain", "Rough", "Hill", "Mtn", "Top" };
+    static const char *const feat[24] = { "", "Brush", "Forest", "Mud", "Sand", "Ice", "Town", "Fort", "VPts", "City",
+        "", "Trail", "Path", "Road", "", "", "Entrnch", "Sh.Wall", "Wall", "Block", "Current", "Stream", "Brook", "River" };
+    if (layer == 0) return type >= 0 && type < 6 ? base[type] : "";
+    return type >= 0 && type < 24 ? feat[type] : "";
+}
+
+static int pick_group(const soa_battle *b, const int *units, int n, group *g)
+{
+    if (b->ended || n <= 0 || n > MAXU) return SOA_BERR_NO_UNITS;
+    g->n = 0;
+    for (int i = 0; i < n; i++) {
+        int k = units[i];
+        if (k < 0 || k >= b->nu) return SOA_BERR_NO_UNITS;
+        const bunit *u = &b->u[k];
+        if (!u->alive || !u->placed || u->side != b->side) return SOA_BERR_NOT_YOURS;
+        if (g->n && (u->x != g->x || u->y != g->y)) return SOA_BERR_NOT_TOGETHER;
+        if (!g->n) { g->x = u->x; g->y = u->y; g->side = u->side; }
+        g->idx[g->n++] = k;
+    }
+    return 0;
+}
+
+/* cost to step the units one hex in direction dir: >0 cost, -1 blocked, -2 water, -3 enemy */
+int soa_battle_step_cost(const soa_battle *b, const int *units, int n, int dir)
+{
+    group g;
+    if (pick_group(b, units, n, &g)) return -1;
+    int nx, ny;
+    int c = step_cost(b, g.x, g.y, dir, group_k(b, &g), &nx, &ny);
+    if (c < 0) return c;
+    int hs = hex_side(b, nx, ny);
+    if (hs >= 0 && !ally(hs, g.side)) return -3;
+    return c;
+}
+
+int soa_battle_step_cost_from(const soa_battle *b, const int *units, int n, int x, int y, int dir)
+{
+    group g;
+    if (pick_group(b, units, n, &g)) return -1;
+    int nx, ny;
+    int c = step_cost(b, x, y, dir, group_k(b, &g), &nx, &ny);
+    if (c < 0) return c;
+    int hs = hex_side(b, nx, ny);
+    if (hs >= 0 && !ally(hs, g.side)) return -3;
+    return c;
+}
+
+/* Move (5159h): walk the units along dirs[] (1 N, 2 NE, 3 SE, 4 S, 5 SW, 6 NW). A step is
+   allowed while the moves spent so far are below the budget (the smallest moves left,
+   x1.5 when forced). Force march costs morale. Returns the number of steps taken or an error. */
+int soa_battle_move(soa_battle *b, const int *units, int n, const int *dirs, int ndirs, int force)
+{
+    group g;
+    int err = pick_group(b, units, n, &g);
+    if (err) return err;
+    int k = group_k(b, &g);
+    int budget = group_moves(b, &g);
+    if (budget <= 0) return SOA_BERR_NO_MOVES;
+    if (force) budget = soa_cint(budget * 1.5);
+    int sp = 0;
+    for (int i = 0; i < g.n; i++) { bunit *u = &b->u[g.idx[i]]; sp += soa_cint((double)stat(b, u, 6) * stat(b, u, 0) * u->hits / imax(1, stat(b, u, 1))); }
+    int spent = 0, steps = 0;
+    for (int s = 0; s < ndirs && spent < budget; s++) {
+        int nx, ny;
+        int c = step_cost(b, g.x, g.y, dirs[s], k, &nx, &ny);
+        if (c < 0) { if (!steps) return c == -2 ? SOA_BERR_WATER : SOA_BERR_BLOCKED; break; }
+        int hs = hex_side(b, nx, ny);
+        if (hs >= 0 && !ally(hs, g.side)) { if (!steps) return SOA_BERR_ENEMY; break; }
+        if (hs >= 0 && stack_points(b, nx, ny) + sp > STACK_LIMIT) { if (!steps) return SOA_BERR_STACK; break; }
+        for (int i = 0; i < g.n; i++) { bunit *u = &b->u[g.idx[i]]; u->x = nx; u->y = ny; u->status &= ~1; }
+        g.x = nx; g.y = ny;
+        spent += c; steps++;
+    }
+    for (int i = 0; i < g.n; i++) {
+        bunit *u = &b->u[g.idx[i]];
+        u->moves = imax(0, u->moves - spent);
+        if (force) u->morale = imax(-50, u->morale - 10 * spent / imax(1, stat(b, u, 5)));
+    }
+    return steps;
+}
+
+int soa_battle_fire(soa_battle *b, const int *units, int n, int tx, int ty)
+{
+    group g;
+    int err = pick_group(b, units, n, &g);
+    if (err) return err;
+    if (tx < 0 || ty < 0 || tx >= BM || ty >= BM) return SOA_BERR_RANGE;
+    int hs = hex_side(b, tx, ty);
+    if (hs < 0 || ally(hs, g.side)) return SOA_BERR_NO_TARGET;
+    int range = imax(0, soa_hex_distance(g.x, g.y, tx, ty) * 3 - 1), any = 0;
+    for (int i = 0; i < g.n; i++) {
+        bunit *u = &b->u[g.idx[i]];
+        if (can_fire(b, u) && u->moves >= 2 && range <= stat(b, u, 16)) any = 1;
+    }
+    if (!any) return SOA_BERR_RANGE;
+    if (line_blocked(b, g.x, g.y, tx, ty)) return SOA_BERR_LINE;
+    fire(b, &g, tx, ty);
+    return 0;
+}
+
+/* Attack (9C0Eh): hand to hand into the next hex. type 1 Hand, 2 Charge, 3 Overrun.
+   Charge needs half the units' Move left and Overrun three quarters, and Overrun only
+   for mounted units (approx.: the original's own test at 9DF3h isn't traced). */
+int soa_battle_attack(soa_battle *b, const int *units, int n, int dir, int type)
+{
+    group g;
+    int err = pick_group(b, units, n, &g);
+    if (err) return err;
+    int nx, ny;
+    if (!neighbour(g.x, g.y, dir, &nx, &ny)) return SOA_BERR_NO_TARGET;
+    int hs = hex_side(b, nx, ny);
+    if (hs < 0 || ally(hs, g.side)) return SOA_BERR_NO_TARGET;
+    if (type < 1 || type > soa_battle_attack_types(b, units, n)) return SOA_BERR_NO_MOVES;
+    melee(b, &g, nx, ny, dir, type);
+    return 0;
+}
+
+int soa_battle_attack_types(const soa_battle *b, const int *units, int n)
+{
+    group g;
+    if (pick_group(b, units, n, &g)) return 0;
+    int best = 3;
+    for (int i = 0; i < g.n; i++) {
+        const bunit *u = &b->u[g.idx[i]];
+        int mv = stat(b, u, 5), cls = stat(b, u, 18) >> 8;
+        int mounted = cls == 2 || cls == 3 || cls == 5 || cls == 7 || cls == 8 || (stat(b, u, 19) & 0x80);
+        int t = 0;
+        if (u->moves >= 1) t = 1;
+        if (u->moves >= mv / 2) t = 2;
+        if (u->moves >= mv * 3 / 4 && mounted) t = 3;
+        best = imin(best, t);
+    }
+    return best;
+}
+
+int soa_battle_entrench(soa_battle *b, const int *units, int n)
+{
+    group g;
+    int err = pick_group(b, units, n, &g);
+    if (err) return err;
+    for (int i = 0; i < g.n; i++)
+        if (b->u[g.idx[i]].moves < stat(b, &b->u[g.idx[i]], 5) / 2) return SOA_BERR_NO_MOVES;
+    entrench_units(b, g.idx, g.n);
+    return 0;
+}
+
+int soa_battle_supply(soa_battle *b, const int *units, int n, int commit, double *cost)
+{
+    group g;
+    int err = pick_group(b, units, n, &g);
+    if (err) return err;
+    return supply_units(b, g.idx, g.n, 9, commit, cost);
+}
+
+int soa_battle_cast_spell(soa_battle *b, int caster, int spell, int tx, int ty)
+{
+    if (caster < 0 || caster >= b->nu || b->ended) return SOA_BERR_NO_UNITS;
+    bunit *c = &b->u[caster];
+    if (!c->alive || c->side != b->side) return SOA_BERR_NOT_YOURS;
+    if (c->moves < stat(b, c, 5) / 2) return SOA_BERR_NO_MOVES;
+    return soa_battle_cast(b, caster, spell, tx, ty) ? 0 : SOA_BERR_SPELL_FAILED;
+}
+
+/* deployment: before the first turn's moves, side 3 may reposition within its 5x5 box */
+int soa_battle_place(soa_battle *b, int unit, int x, int y)
+{
+    if (unit < 0 || unit >= b->nu || b->turn != 1) return SOA_BERR_NO_UNITS;
+    bunit *u = &b->u[unit];
+    if (u->side != b->human || !u->alive) return SOA_BERR_NOT_YOURS;
+    if (u->moves < stat(b, u, 5)) return SOA_BERR_NO_MOVES;
+    soa_battle_setup *bs = &b->s->bset;
+    for (int e = 0; e < bs->n; e++) {
+        soa_battle_entry *en = &bs->e[e];
+        if (en->side != u->side || en->type != u->type) continue;
+        if (x < en->x || x > en->x + 4 || y < en->y || y > en->y + 4 || x >= BM || y >= BM) return SOA_BERR_RANGE;
+        int hs = hex_side(b, x, y);
+        if (hs >= 0 && !ally(hs, u->side)) return SOA_BERR_ENEMY;
+        u->x = x; u->y = y;
+        return 0;
+    }
+    return SOA_BERR_RANGE;
+}
+
+/* ---------------- after the battle (ARAGON 6A14h-7000h) ---------------- */
+
+void soa_battle_aftermath(soa_state *s, const soa_data *d, const soa_io *io, const soa_battle_result *r)
+{
+    int score = r->score;
+    s->gold = s->bset.gold[3];
+    s->battle_score = score;
+    for (int i = 0; i < r->n; i++) {
+        int t = r->type[i];
+        if (t < 1 || t > SOA_LAST_UNIT || (t > 20 && t < SOA_FIRST_UNIT)) continue;
+        int idx = soa_type_index(t);
+        int *ds = s->f.design[idx];
+        int men = s->f.types[t][TY_MEN];
+        if (men <= 0) continue;
+        int L = ds[DS_LEVEL];
+        int pct = soa_cint((double)r->hits_left[i] / imax(1, s->f.types[t][TY_HITS]) * 100);
+        int loss = soa_cint((0.5 + soa_rnd(s)) * (100 - pct) * men / (L * 2 + 150.0));
+        if (score < 0) loss = clampi(soa_cint(soa_rnd(s) * (1 - score / 100.0) * loss), 0, men);
+        loss = clampi(loss, 0, men);
+        if (t < SOA_FIRST_UNIT) {
+            if (loss > 0 && t != 1) {
+                s->f.types[t][TY_MEN] = 0;
+                soa_textf(io, "%s has died.", s->f.name[t]);
+                continue;
+            }
+            loss = 0;
+        } else if (loss > 0) {
+            s->f.types[t][TY_MEN] -= loss;
+            s->f.xp[idx] *= 1.0 - (double)loss / men;
+            soa_textf(io, "%s lost %d men.", s->f.name[t], loss);
+        }
+        men = s->f.types[t][TY_MEN];
+        if (men < 1) continue;
+        double g = score * men * (1 + soa_rnd(s));
+        if (g < 0) g = 0;
+        if (t >= SOA_FIRST_UNIT) g *= 0.7;
+        else if (t > 1) g *= 0.85;
+        if (s->bset.city >= 0 && s->v10[ROW_STATUS][s->bset.city] >= 300) g *= 1.25;
+        s->f.xp[idx] += g;
+        if (s->f.xp[idx] < 0) s->f.xp[idx] = 0;
+        int oldL = L;
+        soa_design_unit(s, d, t);
+        if (ds[DS_LEVEL] > oldL) soa_textf(io, "%s reaches level %d.", s->f.name[t], ds[DS_LEVEL]);
+    }
+    /* drop the dead from the armies */
+    for (int a = 0; a < s->f.army_count; a++) {
+        soa_army *ar = &s->f.army[a];
+        int n = 0;
+        for (int i = 0; i < ar->count; i++)
+            if (s->f.types[ar->unit[i]][TY_MEN] > 0) ar->unit[n++] = ar->unit[i];
+        ar->count = n;
+    }
+}
+
+/* ---------------- script opcodes 20-29 (ARAGON 7D91h-7F40h) ---------------- */
+
+void soa_battle_reset(soa_state *s, int visibility, int quit_turn)
+{
+    soa_battle_setup *bs = &s->bset;
+    int keep_city = bs->city;
+    memset(bs, 0, sizeof *bs);
+    bs->visibility = visibility;
+    bs->quit_turn = quit_turn;
+    bs->city = keep_city;
+    for (int i = 0; i < 4; i++) { bs->radius[i] = 6; bs->weight[i] = 100; bs->caution[i] = 10; }
+}
+
+void soa_battle_add(soa_state *s, int side, int count, int type, int turn, int x, int y)
+{
+    soa_battle_setup *bs = &s->bset;
+    if (bs->n >= SOA_BATTLE_ENTRIES) return;
+    soa_battle_entry *e = &bs->e[bs->n++];
+    e->side = side; e->count = count; e->type = type; e->turn = turn; e->x = x; e->y = y; e->done = 0;
+}
+
+/* opcode 25/26: the ruler's army joins as side 3 (26: characters only) */
+void soa_battle_add_party(soa_state *s, int x, int y, int heroes_only)
+{
+    int a = soa_ruler_army(s);
+    if (a < 0) return;
+    soa_army *ar = &s->f.army[a];
+    s->bset.city = ar->city;
+    s->bset.gold[3] = s->gold;          /* 81A1h: 2A30h = treasury */
+    snprintf(s->bset.name[3], sizeof s->bset.name[3], "%.16s", s->player_name);
+    for (int i = 0; i < ar->count; i++) {
+        int t = ar->unit[i];
+        if (heroes_only && t >= SOA_FIRST_UNIT) continue;
+        soa_battle_add(s, 3, 1, t, 0, x, y);
+    }
+}
+
+/* opcode 29 / ARAGON 27CBh: losses to the ruler's army from an event */
+void soa_party_losses(soa_state *s, const soa_data *d, const soa_io *io, int amount)
+{
+    int a = soa_ruler_army(s);
+    if (a < 0 || amount <= 0) return;
+    soa_army *ar = &s->f.army[a];
+    int total = 0;
+    for (int i = 0; i < ar->count; i++) {
+        int t = ar->unit[i], men = s->f.types[t][TY_MEN];
+        int lost = soa_cint((double)men * amount / (50 + men + men * soa_rnd(s)));
+        if (amount > soa_rnd(s) * 100) lost++;
+        if (t == 1) lost = 0;
+        if (lost <= 0) continue;
+        lost = imin(men, lost);
+        total += lost;
+        s->f.types[t][TY_MEN] -= lost;
+        soa_design_unit(s, d, t);
+        if (t < SOA_FIRST_UNIT) soa_textf(io, "%s has died.", s->f.name[t]);
+    }
+    int n = 0;
+    for (int i = 0; i < ar->count; i++) if (s->f.types[ar->unit[i]][TY_MEN] > 0) ar->unit[n++] = ar->unit[i];
+    ar->count = n;
+    if (total) soa_textf(io, "%d men lost.", total);
+}
+
+const char *soa_battle_error_text(int err)
+{
+    switch (err) {
+    case SOA_BERR_NO_UNITS:      return "Select Unit.";
+    case SOA_BERR_NOT_YOURS:     return "Not your unit.";
+    case SOA_BERR_NOT_TOGETHER:  return "Units must share a hex.";
+    case SOA_BERR_NO_MOVES:      return "No Move Available.";
+    case SOA_BERR_BLOCKED:       return "Blocked Hexside.";
+    case SOA_BERR_WATER:         return "These Units cannot move into Water!";
+    case SOA_BERR_ENEMY:         return "Enemy in that hex.";
+    case SOA_BERR_STACK:         return "Stacking Limit Exceeded.";
+    case SOA_BERR_RANGE:         return "Over Long range.";
+    case SOA_BERR_NO_TARGET:     return "No enemy there.";
+    case SOA_BERR_LINE:          return "Line of Fire Blocked.";
+    case SOA_BERR_FUNDS:         return "Insufficient Funds.";
+    case SOA_BERR_NOTHING:       return "Nothing to supply.";
+    case SOA_BERR_SPELL_FAILED:  return "Spell failure.";
+    default:                     return "";
+    }
+}
