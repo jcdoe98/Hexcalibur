@@ -1529,57 +1529,137 @@ int soa_battle_place(soa_battle *b, int unit, int x, int y)
     return SOA_BERR_RANGE;
 }
 
-/* ---------------- after the battle (ARAGON 6A14h-7000h) ---------------- */
+/* ---------------- after the battle (ARAGON 6A14h-7421h) ---------------- */
 
+/* 6A14h-7416h. ARAGON is restarted after HEXWAR and reads the outcome back: VP per side
+   (889Ch), each side's "% effective" (88ACh = hits now / hits at the start), and what is
+   left of each of your units. In order: the battle summary with a line per unit, totals,
+   the city's fate and any treasure, a check that the ruler lived, and perhaps a free
+   character for a good showing. */
 void soa_battle_aftermath(soa_state *s, const soa_data *d, const soa_io *io, const soa_battle_result *r)
 {
-    int score = r->score;
-    s->gold = s->bset.gold[3];
+    int score = r->score;              /* CINT(VP3 - VP2 - VP0 + VP1 / 2) */
+    int city = s->bset.city;
+    int status = city >= 0 && city <= 19 ? s->v10[ROW_STATUS][city] : -1;   /* 76F8h */
+    int killed = 0, commanders = 0;
+    char line[96];
+
     s->battle_score = score;
+    soa_textf(io, "*****   BATTLE SUMMARY   *****");          /* 748Dh */
+    soa_textf(io, "Battle Score: %d points.", score);
     for (int i = 0; i < r->n; i++) {
         int t = r->type[i];
         if (t < 1 || t > SOA_LAST_UNIT || (t > 20 && t < SOA_FIRST_UNIT)) continue;
         int idx = soa_type_index(t);
         int *ds = s->f.design[idx];
         int men = s->f.types[t][TY_MEN];
-        if (men <= 0) continue;
-        int L = ds[DS_LEVEL];
+        int oldL = ds[DS_LEVEL], cls = ds[DS_CLASS];
+        /* 6B44h: losses grow with the hits lost, shrink with level */
         int pct = soa_cint((double)r->hits_left[i] / imax(1, s->f.types[t][TY_HITS]) * 100);
-        int loss = soa_cint((0.5 + soa_rnd(s)) * (100 - pct) * men / (L * 2 + 150.0));
+        int loss = soa_cint((0.5 + soa_rnd(s)) * (100 - pct) * men / (oldL * 2 + 150.0));
         if (score < 0) loss = clampi(soa_cint(soa_rnd(s) * (1 - score / 100.0) * loss), 0, men);
-        loss = clampi(loss, 0, men);
-        if (t < SOA_FIRST_UNIT) {
-            if (loss > 0 && t != 1) {
+        loss = clampi(loss, 0, imax(men, 0));
+        if (t < SOA_FIRST_UNIT) {                   /* 6C0Fh: any loss kills a character, */
+            if (loss > 0) {                         /*        the ruler included          */
+                snprintf(line, sizeof line, "%s died from wounds.", s->f.name[t]);
+                commanders++;
                 s->f.types[t][TY_MEN] = 0;
-                soa_textf(io, "%s has died.", s->f.name[t]);
-                continue;
+            } else {
+                snprintf(line, sizeof line, "%.16s: ", s->f.name[t]);
             }
-            loss = 0;
-        } else if (loss > 0) {
-            s->f.types[t][TY_MEN] -= loss;
-            s->f.xp[idx] *= 1.0 - (double)loss / men;
-            soa_textf(io, "%s lost %d men.", s->f.name[t], loss);
+        } else {                                    /* 6C77h */
+            s->f.types[t][TY_MEN] = men - loss;
+            if (men > 0) s->f.xp[idx] *= 1.0 - (double)loss / men;
+            int n = snprintf(line, sizeof line, "%d %.12s:", men - loss, s->f.name[t]);
+            if (loss > 0 && n > 0) snprintf(line + n, sizeof line - (size_t)n, " %d killed", loss);
+            killed += loss;
         }
         men = s->f.types[t][TY_MEN];
-        if (men < 1) continue;
-        double g = score * men * (1 + soa_rnd(s));
-        if (g < 0) g = 0;
-        if (t >= SOA_FIRST_UNIT) g *= 0.7;
-        else if (t > 1) g *= 0.85;
-        if (s->bset.city >= 0 && s->v10[ROW_STATUS][s->bset.city] >= 300) g *= 1.25;
-        s->f.xp[idx] += g;
-        if (s->f.xp[idx] < 0) s->f.xp[idx] = 0;
-        int oldL = L;
+        if (men >= 1) {                             /* 6D6Bh: experience */
+            double g = score * men * (1 + soa_rnd(s));
+            if (g < 0) g = 0;
+            if (t >= SOA_FIRST_UNIT) g *= 0.7;
+            else if (t > 1) g *= 0.85;
+            if (status >= 300) g *= 1.25;           /* fighting for an enemy city */
+            s->f.xp[idx] += g;
+            if (s->f.xp[idx] < 0) s->f.xp[idx] = 0;
+            int per = t < SOA_FIRST_UNIT ? (cls >= 6 && cls <= 10 ? d->eq[6][cls - 5][9] : 0)
+                                         : (cls >= 1 && cls <= 5 ? d->eq[6][cls][0] : 0);
+            int L = per > 0 ? soa_cint(floor(s->f.xp[idx] / ((double)per * men))) : oldL;
+            L = clampi(L, 0, 127);
+            int dl = L - oldL;
+            size_t n = strlen(line);
+            if (dl > 0)                             /* 6EE6h; spell-casters below 13 learn */
+                snprintf(line + n, sizeof line - n, " gains %d%s", dl,
+                         L <= 12 && cls >= 8 ? " spell!" : " level.");
+            else if (dl < 0)
+                snprintf(line + n, sizeof line - n, " loses %d level", -dl);
+            else if (loss == 0)
+                snprintf(line + n, sizeof line - n, " okay.");
+            ds[DS_LEVEL] = L;
+        }
+        soa_textf(io, "%s", line);
         soa_design_unit(s, d, t);
-        if (ds[DS_LEVEL] > oldL) soa_textf(io, "%s reaches level %d.", s->f.name[t], ds[DS_LEVEL]);
     }
-    /* drop the dead from the armies */
+    if (killed > 0) soa_textf(io, "     Total Men Killed: %d", killed);     /* 700Ah */
+    if (commanders > 0) soa_textf(io, "     Commanders Killed: %d", commanders);
+
+    s->gold = s->bset.gold[3];                      /* 7071h: the treasury after the battle */
+    /* 71B6h: the treasure is the beaten sides' gold (sides 0 and 2), in proportion to how
+       much of them was destroyed */
+    double eff[4];
+    for (int sd = 0; sd < 4; sd++)
+        eff[sd] = r->hits0[sd] > 0 ? soa_cint((double)r->hits[sd] / r->hits0[sd] * 100) : 100;
+    double treasure = 0;
+    double spoils = (100 - eff[0]) * s->bset.gold[0] / 100 + (100 - eff[2]) * s->bset.gold[2] / 100;
+    if (city >= 0 && city <= 19) {
+        int target = s->v11[ROW_STATUS][city];      /* what the scripts said the city becomes */
+        if (score >= 50) {
+            if ((target < 100 && status >= 100) || (target < 300 && status >= 300)) {
+                s->v10[ROW_STATUS][city] = target;
+                soa_textf(io, "You have CONQUERED %s!", s->city_name[city]);
+            } else if (target >= 300 && target < 400 && status < 100) {
+                soa_textf(io, "Successful DEFENSE of %s!", s->city_name[city]);
+            } else {
+                soa_textf(io, "You have WON the battle for %s!", s->city_name[city]);
+            }
+            treasure = spoils;
+        } else if (target >= 300 && target < 400 && status < 300 && score <= -50) {
+            s->v10[ROW_STATUS][city] = target;     /* 723Ch */
+            soa_textf(io, "%s has FALLEN!", s->city_name[city]);
+        }
+    } else if (score >= 50) {                       /* 727Dh: in open country */
+        soa_textf(io, "You have WON the BATTLE!");
+        treasure = spoils;
+    } else if (score < -50) {
+        soa_textf(io, "You have LOST the BATTLE!");
+    }
+    if (treasure < 32000) treasure = soa_cint(treasure);
+    s->gold += treasure;
+    if (treasure > 0) soa_textf(io, "You capture a treasure of %.0f GP!", treasure);
+
+    /* drop the dead from the armies (74F5h rebuilds the map's stacks) */
     for (int a = 0; a < s->f.army_count; a++) {
         soa_army *ar = &s->f.army[a];
         int n = 0;
         for (int i = 0; i < ar->count; i++)
             if (s->f.types[ar->unit[i]][TY_MEN] > 0) ar->unit[n++] = ar->unit[i];
         ar->count = n;
+    }
+
+    /* 73DAh: the game ends if the ruler died (or has no level) */
+    if (s->f.design[1][DS_LEVEL] < 1 || s->f.types[1][TY_MEN] == 0) {
+        s->f.types[1][TY_MEN] = 0;
+        return;
+    }
+    /* 73DFh: a good showing at a city may attract a character, free */
+    double edge = score - 100;
+    if (edge > soa_rnd(s) * 150 && city >= 0 && city <= 19) {
+        int t = 0;
+        if (soa_hire(s, d, 0, NULL, 1, 1, NULL, &t) == 0) {
+            soa_textf(io, "Your good showing has attracted");
+            soa_textf(io, "a Character who will serve you: %s.", s->f.name[t]);
+        }
     }
 }
 

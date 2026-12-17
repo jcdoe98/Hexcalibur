@@ -72,10 +72,29 @@ pct   = CINT(hits left / field 1 · 100)
 loss  = CINT((0.5 + RND) · (100 − pct) · men / (2·level + 150))
 if score < 0:  loss = CLAMP(CINT(RND · (1 − score/100) · loss), 0, men)
 ```
-* A character with any loss dies (not the ruler).
+* A character with any loss dies "from wounds", and that includes the ruler: if he dies
+  (or has level 0) the game ends (73DAh).
 * A unit loses the men, and its XP shrinks in proportion.
 * XP gain = score · men · (1 + RND) (none if negative), then ×0.7 for units and ×0.85 for heroes. It is ×1.25 more when the city was hostile.
-* The design calculator then sets the new level.
+* The design calculator then sets the new level. The summary line says "gains n level."
+  ("gains n spell!" for Rangers, Priests and Mages up to level 12), "loses n level" or "okay.".
+
+Then the totals ("Total Men Killed", "Commanders Killed") and the outcome (7086h):
+
+| where | result | effect |
+|---|---|---|
+| city, score ≥ 50 | status becomes V11 row 8 if that makes it yours or no longer an enemy | "You have CONQUERED x!" |
+| | V11 row 8 is 300-399 and the city was yours | "Successful DEFENSE of x!" |
+| | otherwise | "You have WON the battle for x!" |
+| city, score ≤ −50 | V11 row 8 is 300-399 and the city wasn't an enemy's: status becomes it | "x has FALLEN!" |
+| open country | score ≥ 50 / score < −50 | "You have WON the BATTLE!" / "You have LOST the BATTLE!" |
+
+V11 row 8 is set by the scripts before the battle: the status the city takes if the battle
+goes that way. A win (score ≥ 50) also brings treasure: (100 − E0)% of side 0's gold plus
+(100 − E2)% of side 2's, where E is each side's "% effective" from HEXWAR (88ACh).
+
+Last, at a city, if score − 100 > RND · 150, a character joins free ("Your good showing has
+attracted a Character who will serve you.", Hire at 3707h with 8C0Ch = 0).
 
 ## Roster words in battle (H 2208h)
 | word | meaning |
