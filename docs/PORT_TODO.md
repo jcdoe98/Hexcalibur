@@ -10,9 +10,12 @@ this file lists what is still open.
 - **Picking a computer group** (346Eh) weighs units by hits²/full hits against the
   stacking limit (200) and takes only a contiguous run of the same pace; the port uses
   stacking points and skips over units of another pace.
-- **The group AI** (HexOrders 3B9Bh-4113h, AIGoal 468Fh, AIMoveGroup 4918h, AIStep
-  4D22h) is still the port's approximation; FindTarget (369Bh) and Destination (391Eh)
-  now follow the original. ThreatEstimate (B03Bh) is not ported (threat 0).
+- **The group AI.** Now as the original: FindTarget (369Bh), Destination (391Eh), the
+  caution formula (46F6h), monsters looting and killing (4D22h, 4F66h). Still the port's
+  own: the order of the remaining choices (supply first, entrench when threatened, cast
+  or fire within Reach, force-march when stamina allows; ComputerOrders in
+  `decomp/clean/HEXWAR/ai_orders.bas`), the break-and-run check, and ThreatEstimate
+  (B03Bh, threat 0).
 - **Hand placement** of your units (1E9Dh: "Select position of", Random placement, Delay
   until next turn) is only partly in the front end.
 

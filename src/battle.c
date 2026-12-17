@@ -378,11 +378,86 @@ static int group_moves(const soa_battle *b, const group *g)
     return g->n ? m : 0;
 }
 
-static int group_morale(const soa_battle *b, const group *g)
+static int group_morale(const soa_battle *b, const group *g)   /* 4213h: -25 if dispersed */
 {
     int sum = 0;
-    for (int i = 0; i < g->n; i++) sum += b->u[g->idx[i]].morale;
+    for (int i = 0; i < g->n; i++) sum += b->u[g->idx[i]].morale - ((b->u[g->idx[i]].status & 2) ? 25 : 0);
     return g->n ? sum / g->n : 0;
+}
+
+/* 3F19h: the group's weight, sum of hits^2 / full hits */
+static int group_weight(const soa_battle *b, const group *g)
+{
+    int w = 0;
+    for (int i = 0; i < g->n; i++) {
+        const bunit *u = &b->u[g->idx[i]];
+        w += soa_cint((double)u->hits * u->hits / imax(1, stat(b, u, 1)));
+    }
+    return w;
+}
+
+/* 3DA4h / 4D22h / 4F66h: monsters (types 100-109 loot, 100-117 kill) standing in
+   buildings of a city that isn't the enemy's. */
+static int town_size(const soa_battle *b, int x, int y, int lo, int hi, int plus)
+{
+    int n = 0;
+    for (int l = 1; l < 4; l++) {
+        int t, a, bb;
+        cell_split(b->map[l][y][x], &t, &a, &bb);
+        if (t >= lo && t <= hi) n += a + plus;
+    }
+    return n;
+}
+
+static int group_all_types(const soa_battle *b, const group *g, int lo, int hi)
+{
+    for (int i = 0; i < g->n; i++) {
+        int t = b->u[g->idx[i]].type;
+        if (t < lo || t > hi) return 0;
+    }
+    return g->n > 0;
+}
+
+static void group_stop(soa_battle *b, group *g)   /* 510Bh: no more moves this turn */
+{
+    for (int i = 0; i < g->n; i++) b->u[g->idx[i]].moves = 0;
+}
+
+static void monsters_loot(soa_battle *b, group *g)   /* 4D22h */
+{
+    int c = b->s->bset.city, dmg = 0;
+    for (int l = 1; l < 4; l++) {                    /* buildings, forts and gates lose a level */
+        int *cell = &b->map[l][g->y][g->x], t, a, bb;
+        cell_split(*cell, &t, &a, &bb);
+        if (t >= 6 && t < 9) {
+            dmg += a + 1;
+            *cell = a <= 1 ? 0 : (t << 8) + a - 1;
+        }
+    }
+    int dm = 0;
+    int *manuf = &b->s->t[T_DEVEL][SEC_MANUF][c], *comm = &b->s->t[T_DEVEL][SEC_COMMERCE][c];
+    double r1 = rnd(b);
+    if (25 * dmg > r1 * 100 && *manuf > 0) { (*manuf)--; dm = soa_cint(dm - rnd(b) * 5); }
+    double r2 = rnd(b);
+    if (30 * dmg > r2 * 100 && *comm > 0) { (*comm)--; dm = soa_cint(dm - rnd(b) * 8); }
+    b->s->v10[ROW_MORALE][c] += dm; b->s->v11[ROW_MORALE][c] += dm;
+    say(b, "Monsters Looting.");
+    group_stop(b, g);
+}
+
+static void monsters_kill(soa_battle *b, group *g)   /* 4F66h */
+{
+    int c = b->s->bset.city;
+    int size = town_size(b, g->x, g->y, 6, 6, 1);
+    double *pop = &b->s->population[c];
+    int k = imax(0, soa_cint((rnd(b) * 2 + size) * *pop * group_weight(b, g) / (STACK_LIMIT * 100.0)));
+    *pop -= k;
+    b->s->v11[0][c] -= k;
+    int dm = soa_cint(-10.0 * k / (20 + *pop));
+    b->s->v10[ROW_MORALE][c] += dm; b->s->v11[ROW_MORALE][c] += dm;
+    /* (loyalty: -20 k / [8C58h], which is not a sensible number; 0 in effect) */
+    say(b, "Monsters kill %d people.", k);
+    group_stop(b, g);
 }
 
 static void hex_units(const soa_battle *b, int x, int y, int side, group *g, int want_ally)
@@ -1023,15 +1098,34 @@ static void ai_group(soa_battle *b, group *g)
     int ownpct = soa_cint(own * 100.0 / imax(1, own0)), enpct = soa_cint(en * 100.0 / imax(1, en0));
     int adj = soa_cint((enpct - ownpct) / 5.0 - b->turn / 2);
     int mor = group_morale(b, g);
+    /* 46F6h: the side's strategy, less for high morale, more when losing, plus the
+       units' field 2; a light group is more careful */
     int G = soa_cint(b->caution[s] - mor / 50.0 + adj + stat(b, &b->u[g->idx[0]], 2));
-    if (ownpct < 50) G += 3;
-    if (ownpct < 25) G += 3;
-    if (ownpct < 10) G += 4;
+    int wgt = group_weight(b, g);
+    if (wgt < STACK_LIMIT * 0.5) G += 3;
+    if (wgt < STACK_LIMIT * 0.25) G += 3;
+    if (wgt < STACK_LIMIT / 10.0) G += 4;
     G = clampi(G, -10, 20);
-    b->caution[s] = b->caution[s];   /* the per-side base stays; G is per group */
+    (void)ownpct;
 
     int tx = 12, ty = 12;
-    if (!find_target(b, g, G >= 5, &tx, &ty)) return;
+    int found = find_target(b, g, G < 5, &tx, &ty);   /* 478Eh: a bold group seeks the weakest */
+
+    /* 4812h-4870h: monsters in a city that isn't the enemy's loot it or kill people */
+    {
+        int c = b->s->bset.city;
+        int town = c >= 0 && c <= 19 && b->s->v10[ROW_STATUS][c] < 300
+                   && town_size(b, g->x, g->y, 6, 6, 0) > 0;
+        double r = rnd(b);
+        if (r * 100 > 35 && town && group_all_types(b, g, 100, 109)) { monsters_loot(b, g); return; }
+        if (c >= 0 && c <= 19) {
+            double r2 = rnd(b);
+            if (r2 * 100 > 50 && b->s->population[c] > 50 && town && group_all_types(b, g, 100, 117)) {
+                monsters_kill(b, g); return;
+            }
+        }
+    }
+    if (!found) return;
     int dist = soa_hex_distance(g->x, g->y, tx, ty);
     int d = 3 * dist;
 
@@ -1045,9 +1139,11 @@ static void ai_group(soa_battle *b, group *g)
     /* In a city the defenders (the enemy in its own city, you and your ally in yours)
        hold toward the centre as caution rises; attackers close in only on a target
        within 15 - G/2 thirds of a hex. In the open the same reach applies. */
-    int gx = 12, gy = 12;
+    int gx = tx, gy = ty;   /* 47A2h: far away, head straight for it */
     int c = b->s->bset.city, near = d > 0 && d < 15 - G * 0.5;
-    if (c >= 0 && c <= 19) {
+    if (!(G + 10 > d && d > 0)) { /* keep the target */ }
+    else if (c >= 0 && c <= 19) {
+        gx = 12; gy = 12;
         int status = b->s->v10[ROW_STATUS][c];
         int defending = (!ally(s, 3) && status >= 300) || (ally(s, 3) && status < 300);
         if (defending) {
@@ -1058,7 +1154,7 @@ static void ai_group(soa_battle *b, group *g)
     } else if (near) {
         if (G > 5) { gx = soa_cint(((15 - G) * tx + (G * 12.0 - 60)) / 10); gy = soa_cint(((15 - G) * ty + (G * 12.0 - 60)) / 10); }
         else { gx = tx; gy = ty; }
-    }
+    } else { gx = 12; gy = 12; }
     gx = clampi(gx, 0, BM - 1); gy = clampi(gy, 0, BM - 1);
 
     int T = 0;   /* threat estimate (B03Bh), approx. */
