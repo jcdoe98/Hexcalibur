@@ -1042,13 +1042,23 @@ static void ai_group(soa_battle *b, group *g)
         return;
     }
     /* 391Eh: where to head, a blend of target and the map centre */
-    int gx = tx, gy = ty;
-    if (b->s->bset.city >= 0) {
-        if (G < 10) { gx = soa_cint(((10 - G) * tx + 12.0 * G) / 10); gy = soa_cint(((10 - G) * ty + 12.0 * G) / 10); }
-        else { gx = 12; gy = 12; }
-    } else if (dist > 0 && dist < 15 - G * 0.5) {
-        if (G > 5) { gx = soa_cint(((15 - G) * tx + 12.0 * G - 60) / 10); gy = soa_cint(((15 - G) * ty + 12.0 * G - 60) / 10); }
-    } else { gx = 12; gy = 12; }
+    /* In a city the defenders (the enemy in its own city, you and your ally in yours)
+       hold toward the centre as caution rises; attackers close in only on a target
+       within 15 - G/2 thirds of a hex. In the open the same reach applies. */
+    int gx = 12, gy = 12;
+    int c = b->s->bset.city, near = d > 0 && d < 15 - G * 0.5;
+    if (c >= 0 && c <= 19) {
+        int status = b->s->v10[ROW_STATUS][c];
+        int defending = (!ally(s, 3) && status >= 300) || (ally(s, 3) && status < 300);
+        if (defending) {
+            if (G < 10) { gx = soa_cint(((10 - G) * tx + 12.0 * G) / 10); gy = soa_cint(((10 - G) * ty + 12.0 * G) / 10); }
+        } else if (near) {
+            gx = soa_cint(((15 - G) * tx + (G * 12.0 + 60)) / 20); gy = soa_cint(((15 - G) * ty + (G * 12.0 + 60)) / 20);
+        }
+    } else if (near) {
+        if (G > 5) { gx = soa_cint(((15 - G) * tx + (G * 12.0 - 60)) / 10); gy = soa_cint(((15 - G) * ty + (G * 12.0 - 60)) / 10); }
+        else { gx = tx; gy = ty; }
+    }
     gx = clampi(gx, 0, BM - 1); gy = clampi(gy, 0, BM - 1);
 
     int T = 0;   /* threat estimate (B03Bh), approx. */
