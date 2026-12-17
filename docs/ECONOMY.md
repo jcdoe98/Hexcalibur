@@ -150,9 +150,8 @@ paid. A second try in the same month does nothing. The month turns Spend > 0 int
   triples, the price per man ("You cannot afford that many.")
 - after "Conscript Spend N GP ?": gold - price, Recruit (V10 row 7) + n, population - n,
   V11 row 0 - n
-- unrest d = CLAMP(CINT((2.5 + 5 RND) * [8EB6h] * (250 - loyalty) / population), -50, 50);
-  morale - 2d, loyalty - d. [8EB6h] is never assigned (0), so as compiled conscription
-  costs no mood. The port keeps 0 (`SOA_CONSCRIPT_UNREST` changes it).
+- unrest d = CLAMP(CINT((2.5 + 5 RND) * n * (250 - loyalty) / population), -50, 50);
+  morale - 2d, loyalty - d. (The n is read back from the runtime's temporary at 8EB6h.)
 
 ## Not traced yet
 - Expenses [7A56h] (likely army upkeep and maintenance: "Maint:" appears on the army screen)

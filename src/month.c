@@ -6,9 +6,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#ifndef SOA_CONSCRIPT_UNREST
-#define SOA_CONSCRIPT_UNREST 0   /* [8EB6h] as compiled; 1 gives the formula a visible effect */
-#endif
 #include "internal.h"
 
 #define V10(row) s->v10[row][c]
@@ -112,10 +109,9 @@ int soa_conscript(soa_state *s, int c, int n)
     V10(ROW_RECRUIT) += n;
     V11(ROW_TRIBUTE) -= n;              /* V11 row 0: this month's population change */
     s->population[c] -= n;
-    /* unrest: CLAMP(CINT((2.5 + 5 RND) * [8EB6h] * (250 - loyalty) / population), -50, 50),
-       morale loses twice that and loyalty once. 8EB6h is never assigned, so it is 0 and
-       conscription costs no mood unless SOA_CONSCRIPT_UNREST is set. */
-    double f = (2.5 + soa_rnd(s) * 5.0) * SOA_CONSCRIPT_UNREST * (250 - V10(ROW_LOYALTY));
+    /* 18B3h: unrest = CLAMP(CINT((2.5 + 5 RND) * n * (250 - loyalty) / population), -50, 50)
+       (tmp[80] = n); morale loses twice that and loyalty once. */
+    double f = (2.5 + soa_rnd(s) * 5.0) * n * (250 - V10(ROW_LOYALTY));
     int d = s->population[c] > 0 ? soa_clampi(soa_cint(f / s->population[c]), -50, 50) : 0;
     V10(ROW_MORALE) -= d * 2; V11(ROW_MORALE) -= d * 2;
     V10(ROW_LOYALTY) -= d;    V11(ROW_LOYALTY) -= d;

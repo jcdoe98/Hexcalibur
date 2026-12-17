@@ -16,16 +16,18 @@
 #include <math.h>
 #include "internal.h"
 
-/* SWORD 2818h: field 17 of the fixed types is multiplied by the single at 8BAAh.
-   Nothing in SWORD.EXE writes 8BAAh, so a fresh QuickBASIC program sees 0 there and the
-   original zeroes field 17. Set to 1.0 to keep the DATA values instead. */
-#ifndef SOA_FIXED_F17_SCALE
-#define SOA_FIXED_F17_SCALE 0.0
-#endif
+/* Note on 8BA2h/8BAAh (SWORD) and 8EB6h/8EBEh (ARAGON): these are not variables but the
+   runtime's floating-point temporaries tmp[80] and tmp[81], which hold the last partial
+   result saved by the expression code. Each use below reads back a value computed a few
+   instructions earlier. */
 
-#ifndef SOA_UNSET_8BA2
-#define SOA_UNSET_8BA2 0.0
-#endif
+/* ARAGON 33EBh / SWORD 1BEBh: a ruler's favoured classes, which start with extra XP:
+   Warrior - Infantry, Mtd.Inf; Knight - Mtd.Inf, Cavalry; Ranger - Bowmen, H.Bowmen. */
+int soa_favoured_class(int ruler_cls, int c)
+{
+    return ((c == 1 || c == 2) && ruler_cls == 6) || ((c == 2 || c == 3) && ruler_cls == 7)
+        || ((c == 4 || c == 5) && ruler_cls == 8);
+}
 
 int soa_type_index(int t) { return t > 39 ? t - 19 : t; }
 
@@ -94,10 +96,11 @@ void soa_fixed_types(soa_state *s, const soa_data *d)
         snprintf(s->f.name[t], sizeof s->f.name[t], "%s", d->fixed_name[i]);
         for (int f = 0; f < SOA_FIELDS; f++) s->f.types[t][f] = d->fixed[i][f];
         s->f.types[t][TY_HITS] = soa_cint(d->fixed[i][TY_HITS] * (s->opp_difficulty + 1) * 0.25);
-        s->f.types[t][17] = soa_cint(d->fixed[i][17] * SOA_FIXED_F17_SCALE);
+        /* 2A28h: field 17 scales with difficulty like the hits (tmp[81] = difficulty + 1) */
+        s->f.types[t][17] = soa_cint(d->fixed[i][17] * (s->opp_difficulty + 1) * 0.25);
     }
     /* SWORD 2A7Ah: types 125-159 from templates, designed in scratch row 0. Their XP is
-       (XP per level x level + 500) x 8BA2h, which is never set, so they come out at level 0. */
+       (XP per level x level + 500) x men (2B95h: tmp[80] = the template's men). */
     for (int i = 0; i < 35; i++) {
         int t = 125 + i;
         int *ds = s->f.design[0];
@@ -107,7 +110,7 @@ void soa_fixed_types(soa_state *s, const soa_data *d)
         for (int k = 1; k <= 8; k++) ds[k] = d->tmpl[i][2 + k];
         ds[DS_CLASS] = c;
         s->f.types[t][TY_MEN] = soa_cint(men * (s->opp_difficulty + 2) / 5.0);
-        s->f.xp[0] = (c >= 1 && c <= 5 ? d->eq[6][c][0] * L + 500.0 : 0) * SOA_UNSET_8BA2;
+        s->f.xp[0] = (c >= 1 && c <= 5 ? d->eq[6][c][0] * L + 500.0 : 0) * men;
         soa_design_unit_row(s, d, t, 0);
     }
     memset(s->f.design[0], 0, sizeof s->f.design[0]);
@@ -116,9 +119,6 @@ void soa_fixed_types(soa_state *s, const soa_data *d)
 
 /* ---------------- design calculator (SWORD 2D79h = ARAGON AC8Ch) ---------------- */
 
-/* SWORD 8BA2h / ARAGON 8EB6h: a single that nothing ever assigns (probably a misspelt
-   variable name, which QuickBASIC silently creates as 0). It appears in character hits and
-   in the bow bonus. */
 
 static int imin(int a, int b) { return a < b ? a : b; }
 #define MIN3D(a, b) imin((a), (b))      /* FN 3Dh */
@@ -175,7 +175,7 @@ void soa_design_unit_row(soa_state *s, const soa_data *d, int t, int idx)
     /* 3126h-35B0h: hits (1) and field 2 by class */
     if (c >= 6) {
         int hpl = soa_cint(7 - c * 0.5);
-        int cap = soa_cint(15 - SOA_UNSET_8BA2);
+        int cap = soa_cint(15 - c * 0.5);     /* B070h: tmp[80] = c * 0.5 */
         ty[1] = MIN3D(cap, L + 1) * hpl + L * hpl;
         switch (c) {
         case 6:  ty[2] = 4 - 2 * pole + 2 * missile; break;
@@ -254,7 +254,7 @@ void soa_design_unit_row(soa_state *s, const soa_data *d, int t, int idx)
     /* 3C52h: bow */
     if (bow > 0) {
         ty[7] = soa_cint(bow * 0.5);
-        ty[12] += soa_cint(men * (0.25 * SOA_UNSET_8BA2 + 1.0));
+        ty[12] += soa_cint(men * (0.25 * bow + 1.0));   /* BBC9h: tmp[80] = bow */
     }
     static const int bow_range[5][3] = { {0,0,0}, {5,11,26}, {2,8,17}, {5,14,29}, {8,17,32} };
     if (bow >= 1 && bow <= 4) {
@@ -456,7 +456,8 @@ int soa_build_party(soa_state *s, const soa_data *d, int pclass, int standard)
         f->design[idx][DS_LEVEL] = 0;
         f->types[t][TY_MEN] = men;
         f->xp[idx] = men * d->eq[6][c][0] * 0.5;
-        /* + 8BAAh for the ruler's favoured classes; 8BAAh is 0 (see SOA_FIXED_F17_SCALE) */
+        /* 1C48h: + tmp[81] = men x XP per level for the ruler's favoured classes */
+        if (soa_favoured_class(f->design[1][DS_CLASS], c)) f->xp[idx] += men * d->eq[6][c][0];
         soa_design_unit(s, d, t);
         join_army(s, 0, t);
         s->gold -= men * unit_price(s, t);

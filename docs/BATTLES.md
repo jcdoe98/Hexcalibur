@@ -33,8 +33,9 @@ spot in the 5×5 box from (x0, y0). Its row comes from field 2 (H 23AAh).
 
 **Unit types 125–159** come from SWORD DATA 11272–11306 (templates such as "Spear-3", "Cav-6").
 * Men = CINT(DATA · (opponent difficulty + 2) / 5).
-* XP = (XP per level · level + 500) · 8BA2h. That variable is never set, so XP is 0 and the
-  templates are level 0, whatever their names say.
+* XP = (XP per level · level + 500) · the template's men (read back from the runtime's
+  temporary at 8BA2h), so a template is about the level its name says, a little more for
+  the 500.
 
 ## A side's turn (H 0C78h)
 1. Units due this turn are placed (1DB8h).

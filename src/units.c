@@ -196,7 +196,9 @@ int soa_unit_make(soa_state *s, const soa_data *d, int cls, int men, const char 
     memset(s->f.types[t], 0, sizeof s->f.types[t]);
     s->f.design[idx][DS_CLASS] = cls;
     s->f.types[t][TY_MEN] = men;
-    s->f.xp[idx] = men * xp_per_level(d, cls) * 0.5;   /* + 8EBEh, which is never set */
+    s->f.xp[idx] = men * xp_per_level(d, cls) * 0.5;
+    /* 346Bh: + tmp[81] = men x XP per level for the ruler's favoured classes */
+    if (soa_favoured_class(s->f.design[1][DS_CLASS], cls)) s->f.xp[idx] += men * xp_per_level(d, cls);
     soa_design_unit(s, d, t);
 
     int err = 0;

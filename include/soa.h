@@ -265,6 +265,7 @@ const char *soa_city_error_text(int err);
 
 /* Armies */
 int  soa_type_index(int type);                       /* FN 108h */
+int  soa_favoured_class(int ruler_class, int unit_class); /* extra starting XP */
 void soa_design_unit(soa_state *s, const soa_data *d, int type);   /* SWORD 2D79h / ARAGON AC8Ch */
 /* the same with an explicit design row (the original uses row 0 as scratch for enemy units) */
 void soa_design_unit_row(soa_state *s, const soa_data *d, int type, int row);

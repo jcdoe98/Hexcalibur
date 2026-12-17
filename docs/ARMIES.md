@@ -150,8 +150,7 @@ TYPES 1–19 are cleared first, then:
     * Priest: field 3 −4, field 4 −2.
     * Mage: field 11 +20, field 12 +10.
 
-A single that is never assigned (S 8BA2h, A 8EB6h) shows up in character hits, as 15 − x, and in the bow bonus, as 1 + x/4.
-It is 0, so the port treats it as a constant (`SOA_UNSET_8BA2`).
+Two values read from S 8BA2h / A 8EB6h are the runtime's floating-point temporary, holding a value computed just before: the character hits cap is CINT(15 − class/2), and the bow bonus adds CINT(men · (1 + bow/4)) to field 12.
 
 ## Unit menu (A 2F82h)
 
