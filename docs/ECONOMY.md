@@ -34,17 +34,20 @@ Cost (the screen's Cost column) = T1*(Devel+3)/3 if Resrc > Devel, otherwise T1*
 
 ## Order of a month (59E4h-5BF0h, confirmed)
 0. For each of your cities: mood update (5C10h, called at 558Ah; section 4 below).
-   The army phase follows (5560h-5990h, not traced).
+   Then every city hex is visited (7624h): a city not yours with your army in it runs
+   BATTLE again, and each of your own cities runs INVASION (the opening orc attack on
+   your home city comes from here). The army phase follows (55ACh-59E0h, see ARMIES.md).
 1. Month + 1; after December the year goes up.
-2. **End of the campaign:** once the year is past 907, January and February each have a
-   10% chance to end the game (jumps to the ending at 9D0Bh) (likely the time limit).
+2. Once Year (0 = 871) is past 907, January and February each have a 10% chance to
+   kill the ruler (men = -1) and jump to the ending at 9D0Bh. The year can't get that
+   far in practice.
 3. For each of your cities: development and production (5DE7h, step 1 below).
 4. Run the WEATHER, INFO and EVENT scripts once for the whole kingdom.
 5. Vassals (status 100-199): their tribute is added to this month's income.
 6. For each of your cities: run GENERIC (random city events), then
    taxes (68BFh), food and stores (63B5h), and the city report (618Dh).
-7. **Gold += total income - expenses** ([7A52h] income, [7A56h] expenses,
-   likely army upkeep, not traced).
+7. **Gold += total income - expenses** ([7A52h] income, [7A56h] expenses = the army
+   upkeep summed in the army phase: upkeep x men x (level + 10) / 100 per unit).
 
 ## 1. Development and production (5DE7h-618Ah, confirmed)
 Work efficiency for the city this month:
@@ -102,7 +105,13 @@ Store capacity = Struct level x 800                 (January to March)
                = Struct level x (800 + 1600*RND)    (other months)
 Store above capacity -> "Lose N GP stores." with N = RND x the excess
 ```
-Recruits regrow from the population, faster when Population is large compared with 50 x Recruit.
+Recruits regrow from the population, faster when Population is large compared with 50 x Recruit:
+```
+Recruit change = CINT(RND*(Population - 50*Recruit)/500 + (25 + RND*[8CC6h])/50), at least -Recruit
+```
+[8CC6h] is a scratch value: the last loyalty change the month code wrote (this city's
+famine loss, else the last developed sector's gain this month, else the old loyalty
+from the mood update).
 
 ## 4. Population, morale, loyalty and health
 Population change (end of 63B5h):
@@ -154,6 +163,4 @@ paid. A second try in the same month does nothing. The month turns Spend > 0 int
   morale - 2d, loyalty - d. (The n is read back from the runtime's temporary at 8EB6h.)
 
 ## Not traced yet
-- Expenses [7A56h] (likely army upkeep and maintenance: "Maint:" appears on the army screen)
-- The army phase of the month (5560h-5990h)
 - The ending at 9D0Bh

@@ -136,6 +136,7 @@ const char *soa_city_error_text(int err)
 static void mood_update(soa_state *s, int c)
 {
     int m = V10(ROW_MORALE), l = V10(ROW_LOYALTY), h = V10(ROW_HEALTH), tax = V10(ROW_TAX);
+    s->mood_scratch = l;                                   /* 5C31h */
 
     int dm = soa_cint((soa_rnd(s) * 80 - tax - m - h) * 0.25 + 40);
     if (tax < 30) dm = soa_cint(dm + (35 - tax) * 0.5);
@@ -189,6 +190,7 @@ static void develop(soa_state *s, int c)
             int dl = gain > 0 ? soa_cint((soa_rnd(s) + 0.5) * gain) : soa_cint(soa_rnd(s) * gain * 0.5);
             V11(ROW_LOYALTY) += dl;
             V10(ROW_LOYALTY) += dl;
+            s->mood_scratch = dl;                          /* 6064h/6087h */
         }
         T(T_SPEND, sec) = 0;
     }
@@ -248,6 +250,7 @@ static void food(soa_state *s, int c, soa_city_report *rep)
         if (pop > 0) {
             int dm = soa_cint((soa_rnd(s) * 50 + 25) * lost / pop);
             int dl = soa_cint((soa_rnd(s) * 60 + 30) * lost / pop);
+            s->mood_scratch = dl;                          /* 6632h */
             int dh = soa_cint((soa_rnd(s) * 40 + 20) * lost / pop);
             V11(ROW_MORALE) -= dm; V10(ROW_MORALE) -= dm;
             V11(ROW_LOYALTY) -= dl; V10(ROW_LOYALTY) -= dl;
@@ -262,9 +265,11 @@ static void food(soa_state *s, int c, soa_city_report *rep)
     V10(ROW_STORE) = V11(ROW_STORE) + store;
 
     int rec = V10(ROW_RECRUIT);
-    /* 6739h: the original adds (RND * [8CC6h] + 25) / 50, where 8CC6h is a scratch
-       variable left over from earlier steps (TODO: trace). Treated as 0 here. */
-    int dr = soa_cint(soa_rnd(s) * (pop - 50.0 * rec) / 500.0 + 25.0 / 50.0);
+    /* 6739h: + (25 + RND * [8CC6h]) / 50, where 8CC6h is the last loyalty change written
+       by the month code (this city's famine, else the last developed sector this month,
+       else a mood update: see mood_scratch). */
+    double r1 = soa_rnd(s), r2 = soa_rnd(s);
+    int dr = soa_cint(r1 * (pop - 50.0 * rec) / 500.0 + (25.0 + r2 * s->mood_scratch) / 50.0);
     dr = max_i(-rec, dr);
     V11(ROW_RECRUIT) = dr;
     V10(ROW_RECRUIT) = rec + dr;
@@ -288,7 +293,9 @@ void soa_end_month(soa_state *s, const soa_data *d, const soa_io *io)
     for (int c = 0; c < SOA_CITIES; c++)
         if (s->v10[ROW_STATUS][c] < 100) mood_update(s, c);
 
-    /* 559Bh-59E0h: army phase (upkeep into expenses, training, moves, attrition) */
+    /* 55A7h: BATTLE / INVASION scripts for the cities, then 55ACh-59E0h: the army phase
+       (upkeep into expenses, training, moves, attrition) */
+    soa_world_month_scripts(s, d, io);
     soa_army_phase(s, d, io);
 
     /* 59E4h: advance the calendar */
@@ -325,4 +332,8 @@ void soa_end_month(soa_state *s, const soa_data *d, const soa_io *io)
     /* 5B4Bh: gold */
     s->gold = s->gold - s->expenses + s->income_total;
     s->cur_city = 0;
+
+    /* 5B7Ch: the cursor goes back to the ruler */
+    int ra = soa_ruler_army(s);
+    if (ra >= 0) { s->party[2] = s->f.army[ra].x; s->party[3] = s->f.army[ra].y; }
 }

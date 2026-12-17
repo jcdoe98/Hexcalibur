@@ -404,3 +404,22 @@ int soa_load_ht(soa_state *s, const char *path, char *errbuf, size_t errlen)
             }
     return 0;
 }
+
+/* 7624h, at the start of the army phase: every city hex is visited, row by row, with the
+   cursor (22D0h/22D2h) on it. A city that is not yours, with your army standing in it,
+   runs its BATTLE script again (the siege goes on); each of your own cities runs
+   INVASION, where the scripts decide whether someone attacks it. */
+void soa_world_month_scripts(soa_state *s, const soa_data *d, const soa_io *io)
+{
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            int city = city_at(s, x, y);
+            if (city < 0) continue;
+            int status = s->v10[ROW_STATUS][city];
+            if (soa_world_army_at(s, x, y) < 0 && status >= 100) continue;
+            s->party[2] = x; s->party[3] = y;
+            s->cur_city = city;
+            soa_run_script(s, d, io, status >= 100 ? "BATTLE" : "INVASION", city);
+        }
+    s->party[2] = 0; s->party[3] = H;                     /* the loop leaves it off the map */
+}

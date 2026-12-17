@@ -168,6 +168,7 @@ typedef struct soa_state {
     int    opp_difficulty;    /* 8966h: OPPONENT difficulty, scales fixed-type hits */
     int    last_attrition;    /* men lost to attrition in the last army phase */
     int    cur_city;          /* 8A0Ch */
+    int    mood_scratch;      /* 8CC6h: last loyalty value the month code wrote; feeds recruits */
     unsigned long rng;
 
     soa_forces f;             /* armies: saved in the .HR file */
@@ -398,6 +399,7 @@ int  soa_world_hex(const soa_state *s, int x, int y, soa_hex_info *out);
 const char *soa_hex_kind_name(soa_hex_kind k);
 const char *soa_world_error_text(int err);
 int  soa_world_army_at(const soa_state *s, int x, int y);
+void soa_world_month_scripts(soa_state *s, const soa_data *d, const soa_io *io); /* 7624h */
 int  soa_world_moves_left(const soa_state *s, int army);      /* the slowest unit's moves */
 /* Cost of one step without moving (ARAGON 2A17h); <0 = SOA_WERR_* */
 int  soa_world_step_cost(const soa_state *s, int x, int y, int dir);
