@@ -948,26 +948,36 @@ static int ai_cast(soa_battle *b, group *g, int have_target, int tx, int ty, int
 
 /* ---------------- the AI (369Bh-5AC4h) ---------------- */
 
+/* 369Bh: the enemy stack to go for. Every hex within sight (3 x distance <= the
+   visibility) whose top unit is hostile is weighed by its hits, give or take a quarter;
+   a cautious group wants the weakest, a bold one the strongest, and a nearer hex is
+   preferred (a farther one wins only by less than 5 x RND x RND thirds of a hex).
+   SIDE() of an empty hex reads roster entry 0 (side 0), so for sides 1 and 3 an empty
+   hex counts as an enemy with no hits: a cautious ally may "attack" an empty hex. */
 static int find_target(soa_battle *b, const group *g, int cautious, int *tx, int *ty)
 {
-    double bestE = cautious ? 1e30 : -1;
-    int bestD = 99999, found = 0;
-    int vis = imax(3, b->vis);
-    for (int i = 0; i < b->nu; i++) {
-        bunit *u = &b->u[i];
-        if (!u->alive || !u->placed || ally(u->side, g->side)) continue;
-        int d = 3 * soa_hex_distance(g->x, g->y, u->x, u->y);
-        if (d > vis * 3 && found) continue;
-        group e; hex_units(b, u->x, u->y, g->side, &e, 0);
-        double S = 0;
-        for (int j = 0; j < e.n; j++) S += b->u[e.idx[j]].hits;
-        double E = S * (0.75 + 0.5 * rnd(b));
-        int better = cautious ? E < bestE : E > bestE;
-        if (!found || (better && d - bestD < 5 * rnd(b) * rnd(b))) {
-            bestE = E; bestD = d; *tx = u->x; *ty = u->y; found = 1;
+    int r = soa_cint(0.5 + b->vis / 3.0);
+    int bestD = 999;
+    double bestS = cautious ? 32767 : 0;
+    *tx = g->x; *ty = g->y;
+    for (int y = imax(0, g->y - r); y <= imin(BM - 1, g->y + r); y++)
+        for (int x = imax(0, g->x - r); x <= imin(BM - 1, g->x + r); x++) {
+            int d = 3 * soa_hex_distance(x, y, g->x, g->y);
+            if (d > b->vis) continue;
+            int hs = hex_side(b, x, y);
+            if (hs < 0) hs = 0;
+            if (ally(hs, g->side)) continue;
+            double S = 0;
+            for (int i = 0; i < b->nu; i++)
+                if (b->u[i].alive && b->u[i].placed && b->u[i].x == x && b->u[i].y == y) S += b->u[i].hits;
+            double r1 = rnd(b), r2 = rnd(b), r3 = rnd(b);      /* all three are drawn */
+            double E = S * (0.75 + r3 * 0.5);
+            int better = cautious ? E < bestS : E > bestS;
+            if (d - bestD < r1 * r2 * 5 && better) {
+                bestD = d; *tx = x; *ty = y; bestS = S;
+            }
         }
-    }
-    return found;
+    return bestD <= 950;
 }
 
 static void move_group(soa_battle *b, group *g, int gx, int gy, int force, int flee_from_x, int flee_from_y, int flee)
