@@ -2,7 +2,8 @@
 """Disassemble QuickBASIC 3 (BRUN30) compiled code: splits on INT 3Dh/3Eh/3Fh runtime calls."""
 import sys, subprocess, struct
 path, start, end = sys.argv[1], int(sys.argv[2],16), int(sys.argv[3],16)
-HDR = 0x200  # load module offset (32 paragraphs)
+import os
+HDR = int(os.environ.get("QB_HDR", "200"), 16)  # load module offset (32 paragraphs; WINDOW.EXE 600)
 d = open(path,'rb').read()
 DSB = int(sys.argv[4],16) if len(sys.argv) > 4 else None  # file offset of DS:0 (for MBF constants)
 def nd(chunk, org):

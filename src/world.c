@@ -450,3 +450,69 @@ void soa_world_month_scripts(soa_state *s, const soa_data *d, const soa_io *io)
         }
     s->party[2] = 0; s->party[3] = H;                     /* the loop leaves it off the map */
 }
+
+/* ---- what the WINDOW library draws in a world hex (DRAWHEX 0000:1C97h) ----
+   Hexes sit on a 32-pixel grid: column x at (x - ScrollX) * 32, row y at
+   (y - ScrollY) * 32, odd columns 16 higher (0000:0277h, 028Fh). Pictures are FEATURE
+   pictures placed at the hex centre (+16, +16) plus an offset, with their own offsets
+   on top. The grade A (0-3) of the cell adds more of them. Layers are drawn from the
+   top one down. decomp/clean/WINDOW/drawhex.bas has the code this follows. */
+typedef struct { int pic, dx, dy, min_a; } hexpic;
+
+static const hexpic rough[] = {          /* ground type 2, rough (1D91h): mounds 21 */
+    { 21, -16, 8, 0 }, { 21, 0, -13, 0 }, { 21, -13, -6, 3 }, { 21, -8, 7, 3 },
+    { 21, -16, 0, 1 }, { 21, -5, -3, 1 }, { 21, -16, -16, 2 }, { 21, 0, 8, 2 } };
+static const hexpic hills[] = {          /* ground type 3, hills (1E5Ch): 23, 24 */
+    { 23, -14, -18, 1 }, { 23, -16, -13, 2 }, { 23, 0, -10, 0 }, { 24, -14, -4, 3 }, { 23, -5, -1, 3 },
+    { 24, 0, -1, 2 }, { 24, -16, 4, 0 }, { 24, -2, 6, 1 } };
+static const hexpic mountains[] = {      /* ground type 4, mountains (1F69h): 25, 26 */
+    { 26, -16, -10, 3 }, { 26, 0, -7, 3 }, { 25, -16, -20, 1 }, { 25, 0, -17, 0 }, { 25, -16, -4, 0 },
+    { 25, -6, 0, 2 }, { 26, -14, -14, 2 }, { 25, 0, 2, 1 } };
+static const hexpic brush_pics[] = {     /* layer type 1, brush (2131h): tufts 27, 28 */
+    { 27, -8, -15, 0 }, { 27, 6, 0, 0 }, { 28, -14, 5, 0 },
+    { 27, 8, -11, 1 }, { 27, -14, -8, 1 }, { 28, 8, 7, 1 },
+    { 27, 3, -5, 2 }, { 28, -7, -3, 2 }, { 28, -9, 8, 2 },
+    { 27, 6, -12, 3 }, { 27, -3, -10, 3 }, { 28, 2, 6, 3 } };
+static const hexpic forest_pics[] = {    /* layer type 2, forest (2279h): crown 29 and trunk 30 */
+    { 29, -3, -19, 2 }, { 29, -10, -17, 1 }, { 29, 3, -13, 1 }, { 29, -16, -10, 0 },
+    { 29, 2, -7, 3 }, { 29, -7, -4, 3 }, { 29, 3, -1, 0 }, { 29, -13, 2, 2 } };
+static const hexpic town_pics[] = {      /* layer type 6, town (25B4h): houses 31, 32 */
+    { 32, -15, -18, 1 }, { 31, -15, -10, 0 }, { 32, 0, -18, 2 }, { 31, 0, -10, 3 },
+    { 32, -15, -2, 3 }, { 32, 0, -2, 0 }, { 31, -15, 6, 2 }, { 31, 0, 6, 1 } };
+
+static int add_set(soa_world_pic *out, int n, int max, const hexpic *set, int count, int a, int pair)
+{
+    for (int i = 0; i < count && n < max; i++) {
+        if (a < set[i].min_a) continue;
+        out[n].pic = set[i].pic; out[n].x = 16 + set[i].dx; out[n].y = 16 + set[i].dy; n++;
+        if (pair && n < max) { out[n] = out[n - 1]; out[n].pic = set[i].pic + 1; n++; }
+    }
+    return n;
+}
+
+int soa_world_hex_pictures(const soa_state *s, int x, int y, soa_world_pic *out, int max)
+{
+    if (!s || x < 0 || y < 0 || x >= SOA_MAP_W || y >= SOA_MAP_H || max <= 0) return 0;
+    int c0 = s->map[0][y][x], n = 0;
+    if (c0 < 0 || s->map[3][y][x] < 0) return 0;   /* unexplored (CHKDRAW 1863h) */
+    int t = c0 >> 8, a = c0 & 15;
+    if (t == 2) n = add_set(out, n, max, rough, (int)(sizeof rough / sizeof *rough), a, 0);
+    if (t == 3) n = add_set(out, n, max, hills, (int)(sizeof hills / sizeof *hills), a, 0);
+    if (t == 4) n = add_set(out, n, max, mountains, (int)(sizeof mountains / sizeof *mountains), a, 0);
+    for (int l = LAYERS; l >= 1; l--) {            /* 205Ch: top layer first */
+        int c = s->map[l][y][x];
+        if (c <= 0) continue;
+        int lt = c >> 8, la = c & 15, lb = c >> 4 & 15;
+        if (lt == 1) n = add_set(out, n, max, brush_pics, (int)(sizeof brush_pics / sizeof *brush_pics), la, 0);
+        if (lt == 2) n = add_set(out, n, max, forest_pics, (int)(sizeof forest_pics / sizeof *forest_pics), la, 1);
+        if (lt == 6) n = add_set(out, n, max, town_pics, (int)(sizeof town_pics / sizeof *town_pics), la, 0);
+        if (lt == 14 || lt == 15) {                /* 284Fh / 2813h: a bank piece per hexside */
+            int base = lt == 14 ? 38 : 32;
+            if (la > 0 && n < max) { out[n].pic = base + la; out[n].x = 16; out[n].y = 16; n++; }
+            if (lb > 0 && n < max) { out[n].pic = base + lb; out[n].x = 16; out[n].y = 16; n++; }
+        }
+    }
+    int code = code_at(s, x, y) / 100;             /* CHKDRAW 192Dh: a city's own picture */
+    if (code <= 19 && n < max) { out[n].pic = code + 1; out[n].x = 16; out[n].y = 16; n++; }
+    return n;
+}

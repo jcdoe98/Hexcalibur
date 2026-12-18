@@ -110,3 +110,13 @@ front end uses them for:
 Not used yet: FEATURE's terrain pieces (mountains, trees, towns, coast), which the
 WINDOW library places from the map cells by a rule not traced, and CITY.BIN's big city
 drawings (the scripts draw them when they load "city").
+
+## The world map, as the library draws it
+WINDOW.EXE turns out to be compiled QuickBASIC too, so `tools/qbdis.py`/`qbdec.py` read
+it (see `decomp/clean/WINDOW/drawhex.bas`). The map window is 10 x 6 cells of 32 x 32
+pixels, odd columns 16 higher. Each cell gets a ground fill, then FEATURE pictures at
+fixed spots that depend on the cell's grade: rough 21, hills 23-24, mountains 25-26,
+brush 27-28, forest 29 (crown) + 30 (trunk), town houses 31-32, bank pieces 33-44, and
+the city's own picture. The port's "Classic Map" (GAME menu) draws this, twice the size.
+Roads, rivers and walls are lines drawn by QUADRIL, whose modes aren't cleaned yet, so
+the classic view draws them its own way, as do the ground colours.

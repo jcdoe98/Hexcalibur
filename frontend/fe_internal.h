@@ -49,6 +49,7 @@ typedef struct app {
     /* pictures: the .BIN files, and what the scripts drew for the next dialog */
     soa_pics *pics;
     int pic_file;                       /* the file opcode 7 draws from */
+    int classic;                        /* world map in the original's layout, zoomed */
     struct { int file, n, x, y, scheme; } scene[24];
     int nscene;
     /* move mode */

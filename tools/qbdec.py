@@ -10,6 +10,13 @@ and shown as ax@LABEL.
 """
 import re, sys
 
+import os as _os
+SYMS = {}   # far SUB names: QB_SYMS file of "NAME seg:off" lines
+if _os.environ.get('QB_SYMS'):
+    for _l in open(_os.environ['QB_SYMS']):
+        _p = _l.split()
+        if len(_p) >= 2 and ':' in _p[1]:
+            _sg, _of = _p[1].split(':'); SYMS[(int(_sg, 16), int(_of, 16))] = _p[0]
 ARRAYS = {0x2306: 'RO', 0x259e: 'TY', 0x22ec: 'MAP', 0x22fa: 'HEX', 0x25aa: 'DS',
           0x25b6: 'XP', 0x2a14: 'ARMYNAME$', 0x231e: 'NAME$', 0x7b4a: 'V10', 0x7ebc: 'T', 0x7d18: 'V11'}
 NAMES = {0x2310: 'RS', 0x25a8: 'TS', 0x25b4: 'DSS', 0x22f6: 'MH', 0x22f8: 'MW', 0x2304: 'HW',
@@ -279,8 +286,15 @@ def main():
                 tgt = re.search(r'0x([0-9a-f]+)', rest)
                 emit(a, 'GOTO %s' % (tgt.group(1).upper() if tgt else rest))
                 prev_uncond = True
+            elif op == 'call' and ':' in rest:   # far call: a SUB (e.g. the WINDOW library)
+                seg, off = [int(v, 16) for v in re.findall(r'0x([0-9a-f]+)', rest)[:2]]
+                name = SYMS.get((seg, off), 'SUB_%04X_%04X' % (seg, off))
+                emit(a, 'CALL %s(%s)' % (name, ', '.join(args_stack)))
+                args_stack.clear()
             elif op == 'call':
                 t = int(re.search(r'0x([0-9a-f]+)', rest).group(1), 16)
+                if t not in FN and t not in FNARGS and not pending:
+                    emit(a, 'GOSUB %X' % t)
                 name = FN.get(t, 'FN%X' % t)
                 if t in FNARGS:
                     argv = ', '.join(fnparam.get(p, vname(p)) for p in FNARGS[t])

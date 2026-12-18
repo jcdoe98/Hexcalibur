@@ -426,6 +426,11 @@ typedef struct soa_hex_info {
 int  soa_hex_neighbour(int x, int y, int dir, int *nx, int *ny);   /* 0 if off the map */
 int  soa_world_hex(const soa_state *s, int x, int y, soa_hex_info *out);
 const char *soa_hex_kind_name(soa_hex_kind k);
+/* The FEATURE pictures the original draws in world hex (x,y), in drawing order: x, y
+   are where the picture goes in the hex's 32 x 32 cell (WINDOW DRAWHEX 1C97h). On the
+   original screen, column x sits at 32 * x, row y at 32 * y, odd columns 16 higher. */
+typedef struct soa_world_pic { int pic, x, y; } soa_world_pic;
+int soa_world_hex_pictures(const soa_state *s, int x, int y, soa_world_pic *out, int max);
 const char *soa_world_error_text(int err);
 int  soa_world_army_at(const soa_state *s, int x, int y);
 void soa_game_over(soa_state *s, const soa_data *d, const soa_io *io);   /* 9D0Bh */
