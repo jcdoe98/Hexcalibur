@@ -95,6 +95,7 @@ void fe_play(app *a, const char *mml);
 
 /* units_ui.c: the army screen and unit menu (ARAGON 2F82h) */
 void fe_army_screen(app *a, int army);
+void fe_show_unit(app *a, int type);   /* the original unit data screen (SHOWUNIT) */
 
 /* battle_ui.c: play side 3 of the battle set up in s->bset */
 int  fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res);

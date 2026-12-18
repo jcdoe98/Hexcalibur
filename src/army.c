@@ -77,6 +77,10 @@ const char *soa_class_name(const soa_data *d, int cls)
 
 const char *soa_item_name(const soa_data *d, int slot, int item)
 {
+    if (slot == 0 || slot == 9) {   /* the class: EQNAME$(10 * class + 0), characters + 9 */
+        if (item < 1 || item >= SOA_EQ_ITEM || !d->eq_name[item][slot][0]) return "-";
+        return d->eq_name[item][slot];
+    }
     if (slot < 1 || slot > 8 || item < 1 || item > d->eq_count[slot]) return "-";
     return d->eq_name[item][slot];
 }

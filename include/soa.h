@@ -304,7 +304,7 @@ void soa_design_unit_row(soa_state *s, const soa_data *d, int type, int row);
 double soa_unit_upkeep(const soa_state *s, int type);
 void soa_army_phase(soa_state *s, const soa_data *d, const soa_io *io);  /* ARAGON 559Bh */
 const char *soa_class_name(const soa_data *d, int cls);
-const char *soa_item_name(const soa_data *d, int slot, int item);
+const char *soa_item_name(const soa_data *d, int slot, int item);   /* slot 0/9: class names */
 const char *soa_item_slot_name(const soa_data *d, int slot);   /* 1 Armor .. 8 Barding */
 
 /* Unit menu (ARAGON 2F82h). These act on units in the ruler's army; recruits come from the

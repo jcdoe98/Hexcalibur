@@ -5,6 +5,7 @@
  *
  * Up/Down pick a unit, Left/Right pick an order, OK gives it, Back leaves.
  */
+#include <stdarg.h>
 #include "fe_internal.h"
 #include <stdio.h>
 #include <string.h>
@@ -35,6 +36,7 @@ static void draw_units(app *a, int ai, int sel, int top, int order)
     fe_text(a, x + 300, y + 12, C_HI, "Gold %.0f", s->gold);
     if (ruler) fe_text(a, x + 430, y + 12, C_TEXT, "Recruits %d", soa_recruits_here(s));
     fe_text(a, x + 12, y + 34, C_DIM, "%-15s %-8s %4s %2s %3s", "Name", "Class", "Men", "Lv", "Mv");
+    fe_text(a, x + 12, y + h - 46, C_DIM, "MENU: the unit's data screen");
     const int vis = 13;
     for (int i = 0; i < vis && top + i < ar->count; i++) {
         int k = top + i, t = ar->unit[k], yy = y + 52 + i * 16;
@@ -314,6 +316,92 @@ static void army_bg(app *a)
     a->bg = army_bg;
 }
 
+
+/* SHOWUNIT (WINDOW 3F13h, decomp/clean/WINDOW/units.bas): the original's unit data screen,
+   on its own 40 x 25 text grid at twice the size, in its EGA colours (7 grey, 3 cyan) */
+static int g_show_type;
+#define SU_GREY 0xaaaaaau
+#define SU_CYAN 0x00aaaau
+static void su_at(app *a, int row, int col, uint32_t c, const char *fmt, ...)
+{
+    char buf[96];
+    va_list ap;
+    va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
+    gfx_text(&a->g, col * 16, row * 16 + 4, buf, c);
+}
+static void show_unit_bg(app *a)
+{
+    soa_state *s = a->s;
+    int t = g_show_type;
+    const int *ty = s->f.types[t];
+    static const int none[SOA_FIELDS];
+    const int *ds = (t > 20 && t < 40) ? none : design(a, t);
+    int cls = ds[DS_CLASS], lv = ds[DS_LEVEL];
+    gfx_fill(&a->g, 0, 0, FE_W, FE_H, 0x000000);
+    if (t < 40) su_at(a, 1, 6, SU_GREY, "%s %s Lv %d", s->f.name[t], soa_class_name(a->d, cls), lv);
+    else su_at(a, 1, 6, SU_GREY, "%s %d %s Lv %d", s->f.name[t], ty[TY_MEN], soa_class_name(a->d, cls), lv);
+    int x0, y0, x1, y1;                                   /* the picture, by its own origin */
+    if (a->pics && soa_pics_bounds(a->pics, SOA_PIC_UNIT, ty[19], 3, &x0, &y0, &x1, &y1))
+        fe_draw_pic(a, SOA_PIC_UNIT, ty[19], 3, (4 + x0) * 2, y0 * 2, 2);
+    int maint = soa_cint((double)ds[DS_UPKEEP] * ty[TY_MEN] * (lv + 10) / 100);
+    int train = soa_cint((double)ty[TY_MEN] * ds[DS_TRAIN] * (lv + 10) / 10);
+    int range = soa_cint(1 + (11 - cls) * lv * 0.25), morale = soa_cint((cls - 4) * lv * 0.25);
+    if (cls == 9) morale *= 2;
+    if (cls == 10) morale = soa_cint(morale * 0.5);
+    for (int k = 0; k <= 8; k++) {                        /* the equipment, rows 4-12 */
+        int v = ds[k], j = k;
+        if (k == 0 && v > 5) { j = 9; v -= 5; }
+        char lab[16];
+        snprintf(lab, sizeof lab, "%s:", soa_item_slot_name(a->d, j));
+        su_at(a, k + 4, 0, SU_GREY, "%-10.10s%s", lab, v ? soa_item_name(a->d, j, v) : "None");
+    }
+    su_at(a, 4, 20, SU_GREY, "Make:   %d GP ea.", ds[DS_COST]);
+    su_at(a, 5, 20, SU_GREY, "Maint:  %d GP/Mo", maint);
+    if (t >= 40) su_at(a, 6, 20, SU_GREY, "Train:  %d GP/Lv", train);
+    su_at(a, 7, 20, SU_CYAN, "TACTICAL DATA");
+    su_at(a, 8, 20, SU_GREY, "Supply: %d GP", ty[TY_MEN] * ty[7]);
+    su_at(a, 9, 20, SU_GREY, "Size:   %d (200)", ty[TY_MEN] * ty[6]);
+    if (t < 40) {
+        su_at(a, 10, 20, SU_CYAN, "COMMAND ABILITY");
+        su_at(a, 11, 20, SU_GREY, "Range:  %d", range);
+        su_at(a, 12, 20, SU_GREY, "Morale: %d", morale);
+    }
+    su_at(a, 14, 0, SU_CYAN, "COMBAT DATA");
+    su_at(a, 15, 0, SU_GREY, "Hits:  %d", ty[1]);
+    su_at(a, 15, 28, SU_GREY, "Move:   %d", ty[5]);
+    su_at(a, 16, 0, SU_GREY, "AC:    %d hand, %d miss.", ty[3], ty[4]);
+    if (ty[17] > 0) su_at(a, 16, 28, SU_GREY, "Regen:  %d", ty[17]);
+    su_at(a, 17, 0, SU_GREY, "Hand:  %d%% %d dam, %d spec.", ty[8], ty[9], ty[10]);
+    if (ty[12] > 0) {
+        su_at(a, 18, 0, SU_GREY, "Miss:  %d%% %d dam, %d spec.", ty[11], ty[12], ty[13]);
+        su_at(a, 19, 0, SU_GREY, "Range: %d short, %d medium, %d long.", ty[14], ty[15], ty[16]);
+    }
+    if (t < 40 && cls >= 8 && cls <= 10) {                /* a letter a spell, one per level */
+        static const char *const sp[3] = { "GDLWMVRXHFBT", "VLRXBHFPTQCD", "LSCFMBHPQTDG" };
+        int n = lv < 1 ? 1 : lv > 12 ? 12 : lv;
+        su_at(a, 20, 0, SU_GREY, "Spell:  %.*s", n, sp[cls - 8]);
+    }
+    if (t == 1 && (ds[DS_ITEMS] & 15)) {                  /* the ruler's magic items */
+        static const char *const own[5] = { " Sword", " Lance", " Bow", " Shield", " Wand" };
+        char m[96] = "Magic:";
+        if ((ds[DS_ITEMS] & 8) && cls >= 6 && cls <= 10) strcat(m, own[cls - 6]);
+        if (ds[DS_ITEMS] & 1) strcat(m, " Amulet");
+        if (ds[DS_ITEMS] & 2) strcat(m, " Sceptre");
+        if (ds[DS_ITEMS] & 4) strcat(m, " Crown");
+        su_at(a, 21, 0, SU_GREY, "%s", m);
+    }
+}
+
+void fe_show_unit(app *a, int t)
+{
+    void (*old_bg)(app *) = a->bg; void *old_ctx = a->bg_ctx;
+    g_show_type = t;
+    a->bg = show_unit_bg;
+    fe_draw_bg(a); fe_present(a);
+    fe_wait(a);                                            /* WAITANYKEY */
+    a->bg = old_bg; a->bg_ctx = old_ctx;
+}
+
 static void army_loop(app *a, int ai);
 
 void fe_army_screen(app *a, int ai)
@@ -354,6 +442,7 @@ static void army_loop(app *a, int ai)
         else if (k == FE_LEFT) order = (order + U_COUNT - 1) % U_COUNT;
         else if (k == FE_RIGHT) order = (order + 1) % U_COUNT;
         else if (k == FE_BACK) return;
+        else if (k == FE_MENU && ar->count > 0) fe_show_unit(a, ar->unit[sel]);   /* SHOWUNIT */
         else if (k == FE_OK) {
             if (order == U_DONE) return;
             if (!ruler && order != U_NAME) { fe_message(a, "UNITS", "Orders need your ruler with this army."); continue; }
