@@ -72,10 +72,10 @@ RND is a random number from 0 to 1. P is the caster's power.
 |---|---|---|
 | Grow / Wither | every brush/forest layer in the hex gains / loses A levels (0-5; Wither clears a layer it exceeds). A = Ranger CINT(RND*P)\2+1, Priest \4 (Wither \2), Mage \5+1 (Wither \5); -1 past medium and short | confirmed |
 | Mud / Dry | Mud: the top mud-or-empty layer becomes mud +A (0-5). Dry: every mud layer loses A, cleared if exceeded. A as for Grow (Ranger \2+1, Mage \5+1 / \5) | confirmed |
-| Bridge | place a bridge over a river or stream hexside | likely |
-| Tower | place a tower | likely |
-| Teleport | move units up to P/3 + 1 hexes; they lose entrenchment | likely |
-| Gate | bring one unit in ("Unit Gated.") | likely |
+| Bridge | short range: a path (type 12) across the water in the target hex, from the first open hexside to the first open one past the water; fails on buildings, walls, roads or an existing crossing, or with no free layer | confirmed |
+| Tower | no aiming: a fort (type 7) on the caster's own hex, strength (P-12)\6 for a Ranger, (P-9)\5 otherwise; needs level or type 1/5 ground and no buildings, walls or deep water above the free layer (layer 1 is overwritten if none is free). "Tower Placed. n" | confirmed |
+| Teleport | long range: the caster's whole stack goes under the target hex's (empty or friendly; weights by hits²/full within the stacking limit); dug-in units lose it; they look around on arrival | confirmed |
+| Gate | no aiming: a unit of type 110/111 (112/113 above level 36) at the bottom of the caster's stack, if the roster has room ("Unit Gated.") | confirmed |
 
 ## Notes for a port
 - The two side protection slots (Bless, Prayer) are the same per-side values that
@@ -112,5 +112,5 @@ with no moves, morale 150 and 9 spell points.
 
 ## In the port (battle.c)
 Every spell is in. Rally, Vigor, Cure and Haste act on the caster's own hex.
-Approximations still open: Pyro's and Disintegrate's details as listed above were read from
-the code; Bridge, Tower, Teleport and Gate follow the handlers' shape.
+Every handler now follows the hand-cleaned code (decomp/clean/HEXWAR/spells.bas). Pyro's
+message is "Pyro n hits."; it hits enemy stacks only, every unit in them.

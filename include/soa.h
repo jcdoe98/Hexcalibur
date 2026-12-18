@@ -361,7 +361,8 @@ int  soa_battle_step_cost_from(const soa_battle *b, const int *units, int n, int
 int  soa_battle_move(soa_battle *b, const int *units, int n, const int *dirs, int ndirs, int force);
 int  soa_battle_fire(soa_battle *b, const int *units, int n, int x, int y);
 int  soa_battle_attack_types(const soa_battle *b, const int *units, int n);   /* 0 none .. 3 Overrun */
-int  soa_battle_attack(soa_battle *b, const int *units, int n, int dir, int type);
+int  soa_battle_attack_cap(const soa_battle *b, const int *units, int n, int dir); /* 0 none, else 1-3 */
+int  soa_battle_attack(soa_battle *b, const int *units, int n, int dir, int type); /* 0 None: back out */
 int  soa_battle_entrench(soa_battle *b, const int *units, int n);
 int  soa_battle_supply(soa_battle *b, const int *units, int n, int commit, double *cost);
 int  soa_battle_cast_spell(soa_battle *b, int caster, int spell, int x, int y);

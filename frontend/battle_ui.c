@@ -520,12 +520,12 @@ static void unit_orders(bui *bu)
         if (!target_mode(bu, M_ATTACK)) break;
         int d = dir_to(x, y, bu->cx, bu->cy);
         if (!d) { set_status_battle(bu->a, "Attack a hex next to your units."); break; }
-        static const char *const types[] = { "Hand to Hand", "Charge", "Overrun" };
-        int t = 1;
-        if (atk > 1) {
-            t = fe_choose_simple(bu->a, "ATTACK", types, atk > 3 ? 3 : atk, 0) + 1;
-            if (t <= 0) break;
-        }
+        static const char *const types[] = { "None", "Hand", "Charge", "Overrun" };
+        int cap = soa_battle_attack_cap(bu->b, bu->sel, bu->nsel, d);
+        if (!cap) { set_status_battle(bu->a, "Not enough moves to attack there."); break; }
+        /* the units are in the enemy hex now: None (or Escape) backs out, 2 moves lost */
+        int t = fe_choose_simple(bu->a, "Attack", types, cap + 1, 1);
+        if (t < 0) t = 0;
         report(bu, soa_battle_attack(bu->b, bu->sel, bu->nsel, d, t), NULL);
         break;
     }

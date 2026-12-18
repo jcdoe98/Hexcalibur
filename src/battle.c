@@ -49,6 +49,9 @@ struct soa_battle {
     int asked;                   /* 8940h: times the computer offered to quit */
     int contact;                 /* 89F2h: attack strength from moves left, 0 = any */
     int last_fire_hits;          /* 8B38h */
+    int face;                    /* 89F6h: the hexside walls are judged from; set by the
+                                    last step taken (back toward where it came from) and by
+                                    ThreatEstimate, so missile fire sees a stale value */
 };
 
 static int imin(int a, int b) { return a < b ? a : b; }
@@ -115,10 +118,83 @@ static int elevation(const soa_battle *b, int x, int y)
     return e;
 }
 
-/* BC11h (approx. for hexside features): defence modifier of the target hex */
-static int terrain_mod(const soa_battle *b, int ax, int ay, int dx, int dy)
+/* LineOfFire (BC11h): Cover, how exposed the units in (x,y) are to someone standing at
+   elevation from_e, attacking across hexside face (0: none) in an attack of type contact
+   (0 for missiles). Higher is more exposed: twice the height difference, less what
+   grows or stands in the hex. Walls count only on the hexside faced; roads, rivers and
+   the rest only away from it. Type 12 is counted twice for missiles, as compiled. */
+static int cover_at(const soa_battle *b, int x, int y, int from_e, int face, int contact)
 {
-    return 2 * (elevation(b, ax, ay) - elevation(b, dx, dy));
+    int to_e = elevation(b, x, y);
+    if (b->map[0][y][x] == 0x500 && from_e == 1 && contact > 0) from_e = to_e;
+    int cv = (from_e - to_e) * 2, C = contact;
+    for (int l = 1; l < 4; l++) {
+        int cell = b->map[l][y][x];
+        if (cell < 0x100) continue;
+        int t, a, bb; cell_split(cell, &t, &a, &bb);
+        int f = face > 0 && (bb == face || a == face);
+        if (C <= 0) {
+            if (t < 3) cv -= (a + t) * 2;
+            if (t == 6) cv -= 5 * a + 10;
+            if (t == 7) cv -= 8 * a + 16;
+            if (f && t == 16) cv -= 10;
+            if (f && t == 17) cv -= 12;
+            if (f && t == 18) cv -= 16;
+            if (!f && t == 12) cv -= 4 + 6;
+            if (!f && (t == 21 || t == 22)) cv += 80 - 4 * t;
+            if (!f && t == 23) cv -= 10;
+        } else {
+            if (t < 3) cv -= (a + t) * C;
+            if (t == 6) cv -= 2 * a + 2 * C;
+            if (t == 7) cv -= 5 * a + 5 * C;
+            if (!f && t == 11) cv -= 2 * C + 2;
+            if (!f && (t == 12 || t == 21)) cv -= 4 * C + 4;
+            if (!f && (t == 22 || t == 23)) cv -= 6 * C + 6;
+            if (f && t == 16) cv -= 6 * C + 6;
+            if (f && t == 17) cv -= 8 * C + 8;
+            if (f && t == 18) cv -= 10 * C + 10;
+        }
+    }
+    return cv;
+}
+
+/* HeightCheck (C345h): walk the hexes from (x,y), at elevation lo_e, toward (gx,gy), at
+   hi_e. The sight line starts half a step above lo_e and climbs (hi_e - lo_e)/(dist + 1)
+   a hex; a hex higher than it blocks. The hex next to (gx,gy) is never looked at. */
+static int height_blocked(const soa_battle *b, int x, int y, int lo_e, int gx, int gy, int hi_e)
+{
+    int range = soa_hex_distance(x, y, gx, gy);
+    if (!range) return 0;
+    double slope = (double)(hi_e - lo_e) / (range + 1), h = lo_e + 0.5 * slope;
+    int dx = (gx - x) * 2, dy = (x & 1) + (gy - y) * 2 - (gx & 1), n = 1;
+    if (abs(dx) < abs(dy) * 2) {                       /* steep: step in y */
+        int sy = (gy > y) - (gy < y);
+        dy = abs(dy);
+        int dy2 = dy * 2, err = -dx, dx2 = dx * 2;
+        while (range > n) {
+            y += sy; err += dx2;
+            int moved = 0;
+            if (-dy > err) { x--; err += dy2; moved = 1; }
+            else if (dy < err) { x++; err -= dy2; moved = 1; }
+            if (moved && sy > 0 && !(x & 1)) y--;
+            if (moved && sy < 0 && (x & 1)) y++;
+            n++; h += slope;
+            if (range > n && x >= 0 && y >= 0 && x < BM && y < BM && elevation(b, x, y) > soa_cint(h)) return 1;
+        }
+    } else if (dx) {                                    /* shallow: step in x */
+        int sx = (gx > x) - (gx < x);
+        dx = abs(dx);
+        int dx2 = dx * 2, err = -dy, dy2 = dy * 2;
+        while (range > n) {
+            x += sx; err += dy2;
+            err += (x & 1) ? dx : -dx;
+            if (-dx > err) { y--; err += dx2; }
+            else if (dx < err) { y++; err -= dx2; }
+            n++; h += slope;
+            if (range > n && x >= 0 && y >= 0 && x < BM && y < BM && elevation(b, x, y) > soa_cint(h)) return 1;
+        }
+    }
+    return 0;
 }
 
 /* B4B3h: cost to step from (x,y) in direction dir. -1 blocked, -2 water.
@@ -154,7 +230,7 @@ static int step_cost(const soa_battle *b, int x, int y, int dir, int k, int *nxp
         if (t == 6) road = imax(1, road);
         if (side && t >= 11 && t <= 13) road = imax(t - 10, road);
         if (t >= 16 && t <= 18 && road == 0 && side) price += soa_cint((t - 14) * k / 50.0);
-        if (t == 19 && side) return -1;
+        if (t == 19 && side) return -3;                        /* blocked, cursor moved on */
     }
     /* B93Dh: "These Units cannot move into Water!" */
     if ((b->map[3][ny][nx] >= 0x1700 || b->map[0][ny][nx] < 0x100) && road == 0) return -2;
@@ -495,22 +571,6 @@ static int can_fire(const soa_battle *b, const bunit *u)
     return u->ammo > 0 && stat(b, u, 12) > 0 && stat(b, u, 16) > 0;
 }
 
-/* C345h, approx.: line of fire is blocked by hexes higher than the line between the ends */
-static int line_blocked(const soa_battle *b, int x0, int y0, int x1, int y1)
-{
-    int n = soa_hex_distance(x0, y0, x1, y1);
-    double e0 = elevation(b, x0, y0), e1 = elevation(b, x1, y1);
-    int x = x0, y = y0;
-    for (int step = 1; step < n; step++) {
-        int dir = dir_toward(x, y, x1, y1), nx, ny;
-        if (!neighbour(x, y, dir, &nx, &ny)) break;
-        x = nx; y = ny;
-        double line = e0 + (e1 - e0) * step / n;
-        if (elevation(b, x, y) > line + 3 && elevation(b, x, y) > (e0 > e1 ? e0 : e1) + 2) return 1;
-    }
-    return 0;
-}
-
 /* FireCommand (5D5Ah-6544h). Every unit of the group shoots (and pays: half its
    movement, up to 2 stamina, one round), but only those with ammunition and a hit
    chance above 0 do harm. Hit chance: 0-50 + terrain + morale/20 + field 11 + the
@@ -524,7 +584,8 @@ static int fire(soa_battle *b, group *g, int tx, int ty)
     if (!tgt.n) return 0;
     int dist = soa_hex_distance(g->x, g->y, tx, ty);
     int range = imax(0, dist * 3 - 1);
-    if (line_blocked(b, g->x, g->y, tx, ty)) {
+    int ter = cover_at(b, tx, ty, elevation(b, g->x, g->y), b->face, 0);
+    if (height_blocked(b, tx, ty, elevation(b, tx, ty), g->x, g->y, elevation(b, g->x, g->y))) {
         if (b->side == b->human) say(b, "Line of Fire Blocked.");
         return 0;
     }
@@ -538,7 +599,6 @@ static int fire(soa_battle *b, group *g, int tx, int ty)
         wsum += imax(1, w);
     }
     int def = soa_cint(defsum / imax(1, wsum) * 10);
-    int ter = terrain_mod(b, g->x, g->y, tx, ty);
     int tstack = stack_points(b, tx, ty);
     double total = 0;
     for (int i = 0; i < g->n; i++) {
@@ -601,8 +661,15 @@ static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced
     /* the strongest attack allowed comes from the moves left when the group stepped
        in (Contact, 5A95h): 1, or 2 with more than 2 left, 3 with more than 4 */
     int cap = b->contact > 0 ? b->contact : 3;
+    if (forced < 0 || (!forced && a < 0.5 + rnd(b) * 0.5)) {   /* "None", or called off: */
+        if (!forced) b->attempts++;                             /* back out (AB00h), */
+        for (int i = 0; i < att->n; i++) {                      /* 2 moves lost */
+            bunit *u = &b->u[att->idx[i]];
+            u->moves = imax(0, u->moves - 2);
+        }
+        return;
+    }
     if (forced) atype = forced;
-    else if (a < 0.5 + rnd(b) * 0.5) { b->attempts++; return; }
     else if (a < 1 + rnd(b)) atype = 1;
     else if (a < 2 + rnd(b)) atype = imin(2, cap);
     else atype = cap;
@@ -628,7 +695,8 @@ static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced
     }
     aArm = soa_cint(aArm / aw); dArm = soa_cint(dArm / dw);
     aSk = soa_cint(aSk / aw); dSk = soa_cint(dSk / dw);
-    dArm += terrain_mod(b, att->x, att->y, tx, ty);
+    b->face = opposite(dir);                              /* A400h: from the attacker's side */
+    dArm += cover_at(b, tx, ty, elevation(b, att->x, att->y), b->face, atype);
 
     /* A510h: blows land; morale is totalled after them (weighted; a defender's
        entrenchment +50, dispersal -50, once each) */
@@ -663,34 +731,41 @@ static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced
     say(b, "%s %s Attack: %d Hits to %s, %d Hits to %s.", b->s->bset.name[att->side], tname[atype],
         tod, b->s->bset.name[def.side], toa, b->s->bset.name[att->side]);
 
+    /* AA1Eh: the aftermath */
     int alive_att = 0;
     for (int i = 0; i < att->n; i++) alive_att += b->u[att->idx[i]].alive;
     hex_units(b, tx, ty, att->side, &def, 0);
-    if (!alive_att) { say(b, "All Attackers Eliminated!"); return; }
-    if (!def.n) {   /* hex taken */
-        for (int i = 0; i < att->n; i++) if (b->u[att->idx[i]].alive) { b->u[att->idx[i]].x = tx; b->u[att->idx[i]].y = ty; b->u[att->idx[i]].status &= ~1; }
+    if (!def.n) {   /* hex taken: the attackers are already in it */
+        for (int i = 0; i < att->n; i++) if (b->u[att->idx[i]].alive) { b->u[att->idx[i]].x = tx; b->u[att->idx[i]].y = ty; }
         return;
     }
-    /* AAFBh: does the defender hold? */
-    if (50 + dMor + 50 / R - rnd(b) * 100 >= aMor) return;
-    /* AC82h: retreat close to the direction of the attack */
-    int rd = dir;
-    for (int tries = 1; tries <= 8; tries++) {
+    if (!alive_att) { say(b, "All Attackers Eliminated!"); return; }
+    /* AAFBh: the defenders hold, and the attackers are pushed back out (AB03h) */
+    int hold = 50 + dMor + 50 / R - rnd(b) * 100 >= aMor;
+    /* AC82h: or they fall back, close to the direction of the attack; the three
+       hexsides facing the attacker are barred, and each try strays further */
+    int rd = dir, nx = tx, ny = ty;
+    for (int tries = 1; !hold; tries++) {
+        if (tries > 8) { hold = 1; break; }               /* nowhere to go: they hold */
         rd = soa_cint(rd + (0.5 - rnd(b)) * tries);
         rd = (rd + 12) % 6;
         if (rd == 0) rd = 6;
-        int nx, ny, k = 100;
-        int c = step_cost(b, tx, ty, rd, k, &nx, &ny);
-        if (c < 0) continue;
+        if (dir > 0 && (rd == opposite(dir) || rd == opposite(dir - 1) || rd == opposite(dir + 1))) continue;
+        int c = step_cost(b, tx, ty, rd, group_k(b, att), &nx, &ny);   /* the attackers' pace, stale */
+        if (c == -1) continue;                            /* edge, or blocked on leaving */
         int hs = hex_side(b, nx, ny);
-        if (hs >= 0 && !ally(hs, def.side)) continue;
-        say(b, "Units Retreating.");
+        if (c < 0 || (hs >= 0 && ally(hs, att->side))) { rd = 0; continue; }   /* AE10h: step back */
         for (int i = 0; i < def.n; i++) {
             bunit *u = &b->u[def.idx[i]];
-            u->x = nx; u->y = ny; u->status &= ~3;
+            u->x = nx; u->y = ny;
+            if (u->status & 1) u->status &= ~3;           /* dug-in units lose it */
         }
         for (int i = 0; i < att->n; i++) if (b->u[att->idx[i]].alive) { b->u[att->idx[i]].x = tx; b->u[att->idx[i]].y = ty; }
         return;
+    }
+    for (int i = 0; i < att->n; i++) {                    /* AB9Dh: back out, 2 moves lost */
+        bunit *u = &b->u[att->idx[i]];
+        if (u->alive) u->moves = imax(0, u->moves - 2);
     }
 }
 
@@ -946,7 +1021,7 @@ static int soa_battle_cast(soa_battle *b, int caster, int n, int tx, int ty)
                 dealt += imin(h, u->hits);
                 damage(b, u, h, 0);
             }
-            say(b, "Pyro: %d Hits.", dealt);
+            say(b, "Pyro %d hits.", dealt);
         } else if (!strcmp(nm, "Disintegrate")) {
             /* 9781h: short range. D = 10 + 2 P RND; buildings lose D/20 levels and
                walls D/20 grades (gone if less); the city may lose Structure (4D %, not
@@ -1023,46 +1098,61 @@ static int soa_battle_cast(soa_battle *b, int caster, int n, int tx, int ty)
         } else if (!strcmp(nm, "Bridge")) {   /* 8B57h: a path across the river, short range */
             if (!in_range(P, c->x, c->y, tx, ty, 1)) ok = 0;
             else {
-                int used[7] = { 0 }, river = 0, free_layer = 0;
-                for (int l = 1; l < 4; l++) {
-                    int t, a, bb; cell_split(b->map[l][ty][tx], &t, &a, &bb);
+                /* from the top layer down to the first empty one: anything of types 6-20
+                   stops it; water courses (21+) bar their two hexsides */
+                int barred[7] = { 0 }, layer;
+                for (layer = 3; layer >= 1; layer--) {
+                    int t, a, bb; cell_split(b->map[layer][ty][tx], &t, &a, &bb);
                     if (t > 5 && t < 21) { ok = 0; break; }
-                    if (t > 20) { river = 1; if (a >= 1 && a <= 6) used[a] = 1; if (bb >= 1 && bb <= 6) used[bb] = 1; }
-                    if (!t && !free_layer) free_layer = l;
+                    if (t > 20) { if (a <= 6) barred[a] = 1; if (bb <= 6) barred[bb] = 1; }
+                    if (!t) break;
                 }
-                if (ok && river && free_layer) {
-                    int e1 = 0, e2 = 0;
-                    for (int dd = 1; dd <= 6; dd++) if (!used[dd]) { if (!e1) e1 = dd; else if (!e2 && dd != e1) e2 = dd; }
-                    b->map[free_layer][ty][tx] = 0xC00 + (e2 << 4) + e1;
-                    say(b, "Bridge Placed.");
-                } else ok = 0;
+                /* the path: the first open hexside, and the first open one past the water */
+                if (ok && layer < 1) ok = 0;
+                if (ok) {
+                    int e1 = 0, e2 = 0, d;
+                    for (d = 1; d <= 6; d++) if (!e1 && !barred[d]) e1 = d;
+                    for (d = e1 + 1; d <= 6 && !barred[d]; d++) ;
+                    if (d > 6) ok = 0;                                 /* no water past it */
+                    else {
+                        for (; d <= 6; d++) if (!e2 && !barred[d]) e2 = d;
+                        b->map[layer][ty][tx] = 0xC00 + (e2 << 4) + e1;
+                        say(b, "Bridge Placed.");
+                    }
+                }
             }
-        } else if (!strcmp(nm, "Tower")) {    /* 8D45h: a fort on open ground */
+        } else if (!strcmp(nm, "Tower")) {    /* 8D45h: a fort on the caster's own hex (no aiming) */
+            tx = c->x; ty = c->y;
             int t0, a0, b0; cell_split(b->map[0][ty][tx], &t0, &a0, &b0);
-            int layer = 0;
-            if (!in_range(P, c->x, c->y, tx, ty, 0) || (a0 > 1 && t0 != 5 && t0 != 1)) ok = 0;
+            int layer;
+            if (a0 > 1 && t0 != 5 && t0 != 1) ok = 0;
             else {
-                for (int l = 3; l >= 1; l--) {
-                    int t = b->map[l][ty][tx] >> 8;
+                /* from the top down to the first empty layer (layer 1 if none):
+                   buildings, walls or deep water above it stop it */
+                for (layer = 3; layer >= 1; layer--) {
+                    int t = b->map[layer][ty][tx] >> 8;
                     if ((t > 5 && t < 9) || (t > 15 && t < 19) || t > 21) { ok = 0; break; }
-                    if (!t) layer = l;
+                    if (!t) break;
                 }
-                if (ok && !layer) layer = 1;
+                if (layer < 1) layer = 1;
                 if (ok) {
                     int v = cls == 8 ? (P - 12) / 6 : (P - 9) / 5;
-                    b->map[layer][ty][tx] = 0x700 + (v > 0 ? v : 0);
-                    say(b, "Tower Placed.");
+                    b->map[layer][ty][tx] = 0x700 + v;
+                    say(b, "Tower Placed. %d", v);
                 }
             }
         } else if (!strcmp(nm, "Teleport")) { /* 933Eh: the caster's hex jumps to an empty or friendly hex */
             int hs = hex_side(b, tx, ty);
             if (!in_range(P, c->x, c->y, tx, ty, 0) || (tx == c->x && ty == c->y) || (hs >= 0 && !ally(hs, side)) ||
-                stack_points(b, tx, ty) + stack_points(b, c->x, c->y) > STACK_LIMIT) ok = 0;
-            else {
+                hex_weight(b, tx, ty) + hex_weight(b, c->x, c->y) > STACK_LIMIT) ok = 0;
+            else {   /* the whole stack goes, and dug-in units lose it */
                 int ox = c->x, oy = c->y;
                 for (int i = 0; i < b->nu; i++) {
                     bunit *u = &b->u[i];
-                    if (u->alive && u->placed && u->x == ox && u->y == oy && u->side == side) { u->x = tx; u->y = ty; u->status &= ~1; }
+                    if (u->alive && u->placed && u->x == ox && u->y == oy) {
+                        u->x = tx; u->y = ty;
+                        if (u->status & 1) u->status &= ~3;
+                    }
                 }
                 say(b, "Units Teleported.");
             }
@@ -1192,11 +1282,8 @@ static void destination(soa_battle *b, const group *g, int G, int tx, int ty, in
    running away, take off 10 G. */
 static int threat_estimate(soa_battle *b, const group *g, int G, int dir, int flee)
 {
-    int cover = 0;
-    if (dir) {
-        int nx, ny;
-        if (neighbour(g->x, g->y, dir, &nx, &ny)) cover = terrain_mod(b, nx, ny, g->x, g->y);
-    }
+    b->face = dir;                                        /* B04Dh: as from elevation 2 */
+    int cover = cover_at(b, g->x, g->y, 2, dir, 0);
     double acc = (5.0 - cover + G) * 1000;
     int r = soa_cint(1 + G / 3.0);
     for (int y = imax(0, g->y - r); y <= imin(BM - 1, g->y + r); y++)
@@ -1275,7 +1362,7 @@ static void ai_move(soa_battle *b, group *g, int G, int mor, int force, int tx, 
             return;
         }
         for (int i = 0; i < g->n; i++) { bunit *u = &b->u[g->idx[i]]; u->x = nx; u->y = ny; }
-        g->x = nx; g->y = ny;
+        g->x = nx; g->y = ny; b->face = opposite(dir);
         for (int i = 1; i <= 6; i++) blocked[i] = 0;                       /* 575Eh */
         nblocked = 0;
         if (early) { blocked[opposite(dir % 6 + 1)] = 1; blocked[opposite(dir == 1 ? 6 : dir - 1)] = 1; }
@@ -1836,7 +1923,7 @@ int soa_battle_move(soa_battle *b, const int *units, int n, const int *dirs, int
         if (hs >= 0 && !ally(hs, g.side)) { if (!steps) return SOA_BERR_ENEMY; break; }
         if (hs >= 0 && stack_points(b, nx, ny) + sp > STACK_LIMIT) { if (!steps) return SOA_BERR_STACK; break; }
         for (int i = 0; i < g.n; i++) { bunit *u = &b->u[g.idx[i]]; u->x = nx; u->y = ny; }
-        g.x = nx; g.y = ny;
+        g.x = nx; g.y = ny; b->face = opposite(dirs[s]);
         spent += c; steps++;
     }
     move_costs(b, &g, spent, budget, force);
@@ -1857,14 +1944,28 @@ int soa_battle_fire(soa_battle *b, const int *units, int n, int tx, int ty)
         if (can_fire(b, u) && u->moves >= 2 && range <= stat(b, u, 16)) any = 1;
     }
     if (!any) return SOA_BERR_RANGE;
-    if (line_blocked(b, g.x, g.y, tx, ty)) return SOA_BERR_LINE;
+    if (height_blocked(b, tx, ty, elevation(b, tx, ty), g.x, g.y, elevation(b, g.x, g.y))) return SOA_BERR_LINE;
     fire(b, &g, tx, ty);
     return 0;
 }
 
-/* Attack (9C0Eh): hand to hand into the next hex. type 1 Hand, 2 Charge, 3 Overrun.
-   Charge needs half the units' Move left and Overrun three quarters, and Overrun only
-   for mounted units (approx.: the original's own test at 9DF3h isn't traced). */
+/* Attack: the group steps into the enemy hex (paying the step) and the menu offers
+   None, Hand, and Charge with more than 2 moves left after the step, Overrun with more
+   than 4 (5A95h, 9DF3h). None backs out again with 2 moves lost (AB00h). */
+int soa_battle_attack_cap(const soa_battle *b, const int *units, int n, int dir)
+{
+    group g;
+    if (pick_group(b, units, n, &g)) return 0;
+    int nx, ny;
+    if (!neighbour(g.x, g.y, dir, &nx, &ny)) return 0;
+    int hs = hex_side(b, nx, ny);
+    if (hs < 0 || ally(hs, g.side)) return 0;
+    int budget = group_moves(b, &g);
+    int c = step_cost(b, g.x, g.y, dir, group_k(b, &g), &nx, &ny);
+    if (c < 0 || budget <= 0) return 0;
+    return 1 + (budget - c > 2) + (budget - c > 4);
+}
+
 int soa_battle_attack(soa_battle *b, const int *units, int n, int dir, int type)
 {
     group g;
@@ -1874,8 +1975,16 @@ int soa_battle_attack(soa_battle *b, const int *units, int n, int dir, int type)
     if (!neighbour(g.x, g.y, dir, &nx, &ny)) return SOA_BERR_NO_TARGET;
     int hs = hex_side(b, nx, ny);
     if (hs < 0 || ally(hs, g.side)) return SOA_BERR_NO_TARGET;
-    if (type < 1 || type > soa_battle_attack_types(b, units, n)) return SOA_BERR_NO_MOVES;
-    melee(b, &g, nx, ny, dir, type);
+    int cap = soa_battle_attack_cap(b, units, n, dir);
+    if (!cap) return SOA_BERR_NO_MOVES;
+    if (type > cap) return SOA_BERR_NO_MOVES;
+    int budget = group_moves(b, &g);
+    int c = step_cost(b, g.x, g.y, dir, group_k(b, &g), &nx, &ny);
+    move_costs(b, &g, c, budget, 0);
+    b->face = opposite(dir);
+    b->contact = cap;
+    melee(b, &g, nx, ny, dir, type < 1 ? -1 : type);
+    b->contact = 0;
     return 0;
 }
 
