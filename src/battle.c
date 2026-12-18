@@ -101,6 +101,18 @@ static int dir_toward(int x, int y, int gx, int gy)
     return best;
 }
 
+/* LOSDIR (WINDOW 0000:0B91h): the direction from (x,y) toward (gx,gy). The rise is
+   counted in half rows (odd columns sit half a row higher); a target straight across
+   on the same level is reached by a coin toss between the two hexsides that face it. */
+static int losdir(soa_battle *b, int x, int y, int gx, int gy)
+{
+    int dx = gx - x, dy = (gy - y) * 2 - (gx & 1) + (x & 1);
+    if (dx == 0 && dy == 0) return 0;
+    if (dy < 0) return -dy <= dx ? 2 : dy >= dx ? 6 : 1;
+    if (dy > 0) return dy <= dx ? 3 : -dy >= dx ? 5 : 4;
+    return soa_cint((dx > 0 ? 2.0 : 5.0) + rnd(b));      /* 0C76h: CINT(2 + RND) */
+}
+
 /* ---------------- map ---------------- */
 
 static void cell_split(int cell, int *t, int *a, int *bb) { *t = cell >> 8; *a = cell & 15; *bb = (cell >> 4) & 15; }
@@ -1441,7 +1453,7 @@ static void ai_move(soa_battle *b, group *g, int G, int mor, int force, int tx, 
         if (!flee && d <= reach * 0.5 && d > 0 && !all_dug_in) break;     /* in range: stay */
         int dir = 0, tries = 0;
         while (tries < 20 && (dir == 0 || blocked[dir])) {                /* 52B0h */
-            int d0 = dir_toward(g->x, g->y, gx, gy);
+            int d0 = losdir(b, g->x, g->y, gx, gy);
             dir = soa_cint(d0 + 12 + (0.5 - rnd(b)) * tries / 3) % 6;
             if (dir == 0) dir = 6;
             if (G + 12 >= d && d > 0 && flee) dir = opposite(dir);
