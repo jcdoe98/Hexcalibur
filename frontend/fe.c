@@ -653,15 +653,7 @@ static void classic_origin(const app *a, int x, int y, int *px, int *py)
     int sx, sy;
     classic_scroll(a, &sx, &sy);
     *px = (x - sx) * CELL;
-    *py = TOP_H + CELL / 2 + (y - sy) * CELL - (x & 1) * CELL / 2;
-}
-
-/* the middle of a hexside of the 32 x 32 cell: N, NE, SE, S, SW, NW */
-static void classic_side(int side, int *dx, int *dy)
-{
-    static const int p[7][2] = { { 16, 16 }, { 16, 0 }, { 31, 8 }, { 31, 24 }, { 16, 31 }, { 0, 24 }, { 0, 8 } };
-    if (side < 0 || side > 6) side = 0;
-    *dx = p[side][0] * CK; *dy = p[side][1] * CK;
+    *py = TOP_H + (y - sy) * CELL - (x & 1) * CELL / 2;
 }
 
 static void draw_world_classic(app *a)
@@ -671,47 +663,20 @@ static void draw_world_classic(app *a)
     int sx, sy;
     classic_scroll(a, &sx, &sy);
     gfx_clip(g, 0, TOP_H, FE_W, BAR_Y - TOP_H);
-    for (int x = sx; x < sx + 10 && x < SOA_MAP_W; x++)
-        for (int y = sy - 1; y < sy + 6 && y < SOA_MAP_H; y++) {
-            if (y < 0) continue;
-            int px, py;
-            classic_origin(a, x, y, &px, &py);
+    static uint32_t win[320 * 176];
+    soa_canvas c = { win, 320, 176 };
+    soa_render_world(s, a->pics, &c, sx, sy);           /* the library's own drawing */
+    for (int j = 0; j < 176; j++)
+        for (int i = 0; i < 320; i++) gfx_fill(g, i * CK, TOP_H + j * CK, CK, CK, win[j * 320 + i] & 0xffffff);
+    for (int x = sx; x < sx + 10 && x < SOA_MAP_W; x++)   /* your armies' leaders */
+        for (int y = sy; y < sy + 6 && y < SOA_MAP_H; y++) {
             soa_hex_info h;
             soa_world_hex(s, x, y, &h);
-            gfx_fill(g, px, py, CELL, CELL, h.explored ? base_colour(h.base, h.detail) : C_UNSEEN);
-            if (!h.explored) continue;
-            for (int l = 0; l < 2; l++) {          /* roads and rivers, centre to hexside */
-                int f = h.feature[l];
-                int road = f >= 11 && f <= 13, river = f >= 20 && f <= 23;
-                if (!road && !river) continue;
-                uint32_t c = road ? (f == 13 ? 0xe0c890 : 0xb89868) : 0x4080f0;
-                int sides[2] = { h.side_a[l], h.side_b[l] };
-                for (int k = 0; k < 2; k++) {
-                    if (sides[k] < 1 || sides[k] > 6) continue;
-                    int ex, ey;
-                    classic_side(sides[k], &ex, &ey);
-                    gfx_thick_line(g, px + CELL / 2, py + CELL / 2, px + ex, py + ey, c);
-                    if (river && f >= 22) gfx_thick_line(g, px + CELL / 2 + 1, py + CELL / 2, px + ex + 1, py + ey, c);
-                }
-            }
-            soa_world_pic pics[48];
-            int n = soa_world_hex_pictures(s, x, y, pics, 48);
-            for (int i = 0; i < n; i++) {
-                int x0, y0, x1, y1, ca = -1;
-                if (!soa_pics_bounds(a->pics, SOA_PIC_FEATURE, pics[i].pic, 0, &x0, &y0, &x1, &y1)) continue;
-                if (pics[i].pic <= 20) {           /* a city, in its holder's colour (0464h) */
-                    int st = s->v10[ROW_STATUS][pics[i].pic - 1];
-                    ca = st >= 300 ? 4 : st >= 200 ? 2 : st >= 100 ? 9 : 3;
-                }
-                int ax = px + (pics[i].x + x0) * CK, ay = py + (pics[i].y + y0) * CK;
-                if (ca >= 0) fe_draw_pic_colours(a, SOA_PIC_FEATURE, pics[i].pic, ca, 0, ax, ay, CK);
-                else fe_draw_pic(a, SOA_PIC_FEATURE, pics[i].pic, 0, ax, ay, CK);
-            }
-            if (h.army >= 0 && s->f.army[h.army].count > 0) {   /* the leader, in your colours */
-                int w = s->f.types[s->f.army[h.army].unit[0]][19], x0, y0, x1, y1;
-                if (soa_pics_bounds(a->pics, SOA_PIC_UNIT, w, 3, &x0, &y0, &x1, &y1))
-                    fe_draw_pic(a, SOA_PIC_UNIT, w, 3, px + (CELL - (x1 - x0) * CK) / 2, py + CELL - 4 - (y1 - y0) * CK, CK);
-            }
+            if (h.army < 0 || s->f.army[h.army].count <= 0) continue;
+            int px, py, w = s->f.types[s->f.army[h.army].unit[0]][19], x0, y0, x1, y1;
+            classic_origin(a, x, y, &px, &py);
+            if (soa_pics_bounds(a->pics, SOA_PIC_UNIT, w, 3, &x0, &y0, &x1, &y1))
+                fe_draw_pic(a, SOA_PIC_UNIT, w, 3, px + (CELL - (x1 - x0) * CK) / 2, py + CELL - 4 - (y1 - y0) * CK, CK);
         }
     if (a->moving && a->pathn > 1)
         for (int i = 1; i < a->pathn; i++) {

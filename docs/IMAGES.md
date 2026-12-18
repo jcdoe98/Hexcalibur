@@ -117,6 +117,7 @@ it (see `decomp/clean/WINDOW/drawhex.bas`). The map window is 10 x 6 cells of 32
 pixels, odd columns 16 higher. Each cell gets a ground fill, then FEATURE pictures at
 fixed spots that depend on the cell's grade: rough 21, hills 23-24, mountains 25-26,
 brush 27-28, forest 29 (crown) + 30 (trunk), town houses 31-32, bank pieces 33-44, and
-the city's own picture. The port's "Classic Map" (GAME menu) draws this, twice the size.
-Roads, rivers and walls are lines drawn by QUADRIL, whose modes aren't cleaned yet, so
-the classic view draws them its own way, as do the ground colours.
+the city's own picture. Ground colours, roads, rivers and walls come from QUADRIL's pattern fills
+(`decomp/clean/WINDOW/quadril.bas`). `src/render.c` draws all of it exactly, and the
+port's "Classic Map" (in the GAME menu and the battle menu) shows it at twice the size:
+brown land, blue water flecked with cyan, red dithered roads, the towns' houses.

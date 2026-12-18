@@ -490,28 +490,35 @@ static int add_set(soa_world_pic *out, int n, int max, const hexpic *set, int co
     return n;
 }
 
+/* the pictures of one cell type: layer 0 (ground) or a layer above it */
+int soa_cell_pictures(int layer, int cell, soa_world_pic *out, int max)
+{
+    int n = 0, t = cell >> 8 & 255, a = cell & 15, b = cell >> 4 & 15;
+    if (cell <= 0 && layer > 0) return 0;
+    if (layer == 0) {
+        if (t == 2) n = add_set(out, n, max, rough, (int)(sizeof rough / sizeof *rough), a, 0);
+        if (t == 3) n = add_set(out, n, max, hills, (int)(sizeof hills / sizeof *hills), a, 0);
+        if (t == 4) n = add_set(out, n, max, mountains, (int)(sizeof mountains / sizeof *mountains), a, 0);
+        return n;
+    }
+    if (t == 1) n = add_set(out, n, max, brush_pics, (int)(sizeof brush_pics / sizeof *brush_pics), a, 0);
+    if (t == 2) n = add_set(out, n, max, forest_pics, (int)(sizeof forest_pics / sizeof *forest_pics), a, 1);
+    if (t == 6) n = add_set(out, n, max, town_pics, (int)(sizeof town_pics / sizeof *town_pics), a, 0);
+    if (t == 14 || t == 15) {                      /* 284Fh / 2813h: a bank piece per hexside */
+        int base = t == 14 ? 38 : 32;
+        if (a > 0 && n < max) { out[n].pic = base + a; out[n].x = 16; out[n].y = 16; n++; }
+        if (b > 0 && n < max) { out[n].pic = base + b; out[n].x = 16; out[n].y = 16; n++; }
+    }
+    return n;
+}
+
 int soa_world_hex_pictures(const soa_state *s, int x, int y, soa_world_pic *out, int max)
 {
     if (!s || x < 0 || y < 0 || x >= SOA_MAP_W || y >= SOA_MAP_H || max <= 0) return 0;
-    int c0 = s->map[0][y][x], n = 0;
-    if (c0 < 0 || s->map[3][y][x] < 0) return 0;   /* unexplored (CHKDRAW 1863h) */
-    int t = c0 >> 8, a = c0 & 15;
-    if (t == 2) n = add_set(out, n, max, rough, (int)(sizeof rough / sizeof *rough), a, 0);
-    if (t == 3) n = add_set(out, n, max, hills, (int)(sizeof hills / sizeof *hills), a, 0);
-    if (t == 4) n = add_set(out, n, max, mountains, (int)(sizeof mountains / sizeof *mountains), a, 0);
-    for (int l = LAYERS; l >= 1; l--) {            /* 205Ch: top layer first */
-        int c = s->map[l][y][x];
-        if (c <= 0) continue;
-        int lt = c >> 8, la = c & 15, lb = c >> 4 & 15;
-        if (lt == 1) n = add_set(out, n, max, brush_pics, (int)(sizeof brush_pics / sizeof *brush_pics), la, 0);
-        if (lt == 2) n = add_set(out, n, max, forest_pics, (int)(sizeof forest_pics / sizeof *forest_pics), la, 1);
-        if (lt == 6) n = add_set(out, n, max, town_pics, (int)(sizeof town_pics / sizeof *town_pics), la, 0);
-        if (lt == 14 || lt == 15) {                /* 284Fh / 2813h: a bank piece per hexside */
-            int base = lt == 14 ? 38 : 32;
-            if (la > 0 && n < max) { out[n].pic = base + la; out[n].x = 16; out[n].y = 16; n++; }
-            if (lb > 0 && n < max) { out[n].pic = base + lb; out[n].x = 16; out[n].y = 16; n++; }
-        }
-    }
+    if (s->map[0][y][x] < 0 || s->map[3][y][x] < 0) return 0;   /* unexplored (CHKDRAW 1863h) */
+    int n = soa_cell_pictures(0, s->map[0][y][x], out, max);
+    for (int l = LAYERS; l >= 1; l--)              /* 205Ch: top layer first */
+        n += soa_cell_pictures(l, s->map[l][y][x], out + n, max - n);
     int code = code_at(s, x, y) / 100;             /* CHKDRAW 192Dh: a city's own picture */
     if (code <= 19 && n < max) { out[n].pic = code + 1; out[n].x = 16; out[n].y = 16; n++; }
     return n;

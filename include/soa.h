@@ -431,6 +431,12 @@ const char *soa_hex_kind_name(soa_hex_kind k);
    original screen, column x sits at 32 * x, row y at 32 * y, odd columns 16 higher. */
 typedef struct soa_world_pic { int pic, x, y; } soa_world_pic;
 int soa_world_hex_pictures(const soa_state *s, int x, int y, soa_world_pic *out, int max);
+/* The original's map window (HEXWINDOW): 10 x 6 cells from scroll_x, scroll_y into a
+   320 x 176 canvas, ground fills, roads, rivers, walls and pictures, EGA colours. */
+void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int scroll_x, int scroll_y);
+/* the same for any map held as map[layer][h][w] (a battle: 3 layers, 24 x 24) */
+void soa_render_cells(const int *map, int w, int h, int layers, const soa_pics *p, soa_canvas *c,
+                      int scroll_x, int scroll_y);
 const char *soa_world_error_text(int err);
 int  soa_world_army_at(const soa_state *s, int x, int y);
 void soa_game_over(soa_state *s, const soa_data *d, const soa_io *io);   /* 9D0Bh */
