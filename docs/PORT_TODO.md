@@ -25,9 +25,5 @@ this file lists what is still open.
   enemy's units, and the fight happens there; the port keeps the attacker next door.
   The outcome is the same (the step is paid, holding pushes them back with 2 moves lost,
   a fall-back leaves them the hex), but nothing else can happen to them meanwhile.
-- **Hex command's cover readout** ("Defense Miss:" / "Hand:", 1985h) isn't shown yet;
-  `cover_at` can supply it.
-- **Hand placement** of your units (1E9Dh: "Select position of", Random placement, Delay
-  until next turn) is only partly in the front end.
 
 ## World (ARAGON)

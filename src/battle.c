@@ -28,6 +28,7 @@ typedef struct bunit {
     int type, side;
     int hits, moves, stamina, morale, ammo, status;   /* roster words 2-7 */
     int x, y, alive, placed;
+    int pending;                 /* yours, waiting to be placed: its entry + 1 */
 } bunit;
 
 
@@ -332,6 +333,7 @@ static void deploy_side(soa_battle *b, int side)
             u->hits = stat(b, u, 1);       /* 2208h */
             u->moves = stat(b, u, 5);
             u->stamina = 100; u->morale = 100; u->ammo = 9; u->status = 4;
+            if (side == b->human) { u->pending = e + 1; continue; }   /* 1EBBh: you place yours */
             b->hits0[side] += u->hits;
             place_random(b, u, en->x, en->y);
         }
@@ -627,6 +629,31 @@ static void spot_around(soa_battle *b, int side, int cx, int cy)
 }
 
 static void show_stack(soa_battle *b, int x, int y) { b->hidden[y][x] = 0; }   /* C2B9h */
+
+/* The Hex command's readout (1985h): Cover from each of the six hexsides, looking from
+   elevation 0, averaged and turned round so that more is better, for missiles and for
+   hand to hand (strength 1); and how far the hex can be seen, in thirds of a hex
+   (buildings count 2 less against it here than in spotting, as compiled). */
+void soa_battle_hex_cover(const soa_battle *b, int x, int y, int *miss, int *hand, int *vis)
+{
+    int m = 0, h = 0;
+    for (int d = 1; d <= 6; d++) {
+        m = soa_cint(m - cover_at(b, x, y, 0, d, 0) / 6.0);
+        h = soa_cint(h - cover_at(b, x, y, 0, d, 1) / 6.0);
+    }
+    int t, a, bb, v;
+    cell_split(b->map[0][y][x], &t, &a, &bb);
+    v = (t == 5 || t < 2) ? 3 : -a;
+    for (int l = 1; l < 4; l++) {
+        if (b->map[l][y][x] <= 0) continue;
+        cell_split(b->map[l][y][x], &t, &a, &bb);
+        if (t < 3) v -= a + t;
+        if (t > 5 && t < 9) v = v - a - t * 2 + 10;
+    }
+    if (miss) *miss = m;
+    if (hand) *hand = h;
+    if (vis) *vis = v + b->vis;
+}
 
 int soa_battle_hex_hidden(const soa_battle *b, int x, int y)
 {
@@ -1767,9 +1794,12 @@ static void finish_side(soa_battle *b)
 }
 
 /* runs computer sides until the human side is to move (returns 1) or the battle is over (0) */
+static void place_pending(soa_battle *b);
+
 int soa_battle_advance(soa_battle *b)
 {
     soa_battle_setup *bs = &b->s->bset;
+    place_pending(b);                            /* any not placed by hand */
     while (!b->ended) {
         int next = b->side + 1;
         if (next > 3) {
@@ -1793,9 +1823,16 @@ int soa_battle_advance(soa_battle *b)
     return 0;
 }
 
+static void place_pending(soa_battle *b)      /* any still waiting go in at random */
+{
+    for (int i = 0; i < b->nu; i++)
+        if (b->u[i].pending) soa_battle_deploy(b, i, 1, 0, 0);
+}
+
 int soa_battle_end_turn(soa_battle *b)
 {
     if (b->ended) return 0;
+    place_pending(b);
     finish_side(b);
     return soa_battle_advance(b);
 }
@@ -1805,6 +1842,7 @@ int soa_battle_end_turn(soa_battle *b)
 void soa_battle_automove(soa_battle *b, int strategy)
 {
     if (b->ended || b->side < 0) return;
+    place_pending(b);
     b->caution[b->side] = 5 * clampi(strategy, 0, 3);
     ai_side(b, b->side);
 }
@@ -2131,24 +2169,56 @@ int soa_battle_cast_spell(soa_battle *b, int caster, int spell, int tx, int ty)
     return soa_battle_cast(b, caster, spell, tx, ty) ? 0 : SOA_BERR_SPELL_FAILED;
 }
 
-/* deployment: before the first turn's moves, side 3 may reposition within its 5x5 box */
-int soa_battle_place(soa_battle *b, int unit, int x, int y)
+/* DeployArea (1E9Dh): your units arrive one at a time and wait for a place: a hex in
+   the entry's 5 x 5 box with room (men x field 6 + what is there, up to the stacking
+   limit; nothing else is checked), random placement, or, on the first turn only, a
+   delay to the next turn. A delay re-arms the whole entry (every entry of yours holds
+   one unit, so that is one unit). */
+int soa_battle_pending(const soa_battle *b, soa_bpending *out)
 {
-    if (unit < 0 || unit >= b->nu || b->turn != 1) return SOA_BERR_NO_UNITS;
+    if (!b) return 0;            /* (turn 0's arrive before anyone moves: 0F1Ch) */
+    for (int i = 0; i < b->nu; i++) {
+        const bunit *u = &b->u[i];
+        if (!u->pending) continue;
+        const soa_battle_entry *en = &b->s->bset.e[u->pending - 1];
+        if (out) {
+            out->unit = i;
+            snprintf(out->name, sizeof out->name, "%s", b->s->f.name[u->type]);
+            out->box_x = en->x; out->box_y = en->y;
+            out->can_delay = b->turn < 2;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+int soa_battle_deploy(soa_battle *b, int unit, int how, int x, int y)
+{
+    if (unit < 0 || unit >= b->nu || !b->u[unit].pending) return SOA_BERR_NO_UNITS;
     bunit *u = &b->u[unit];
-    if (u->side != b->human || !u->alive) return SOA_BERR_NOT_YOURS;
-    if (u->moves < stat(b, u, 5)) return SOA_BERR_NO_MOVES;
-    soa_battle_setup *bs = &b->s->bset;
-    for (int e = 0; e < bs->n; e++) {
-        soa_battle_entry *en = &bs->e[e];
-        if (en->side != u->side || en->type != u->type) continue;
-        if (x < en->x || x > en->x + 4 || y < en->y || y > en->y + 4 || x >= BM || y >= BM) return SOA_BERR_RANGE;
-        int hs = hex_side(b, x, y);
-        if (hs >= 0 && !ally(hs, u->side)) return SOA_BERR_ENEMY;
-        u->x = x; u->y = y;
+    soa_battle_entry *en = &b->s->bset.e[u->pending - 1];
+    if (how == 2) {                                        /* 1FEEh: Delay */
+        if (b->turn >= 2) return SOA_BERR_RANGE;
+        say(b, "Delay placement of %s", b->s->f.name[u->type]);
+        en->turn = en->turn == 0 ? 2 : en->turn + 1;
+        en->done = 0;
+        u->pending = 0; u->alive = 0;                      /* it comes again with the entry */
         return 0;
     }
-    return SOA_BERR_RANGE;
+    if (how == 0) {                                        /* 20B7h: the hex picked */
+        if (x < en->x || x > en->x + 4 || y < en->y || y > en->y + 4 || x < 0 || y < 0 || x >= BM || y >= BM)
+            return SOA_BERR_RANGE;
+        if (stat(b, u, 0) * stat(b, u, 6) + hex_weight(b, x, y) > STACK_LIMIT) return SOA_BERR_STACK;
+        u->x = x; u->y = y; u->placed = 1;
+        say(b, "%s placed.", b->s->f.name[u->type]);
+    } else {                                               /* 1F63h: Random placement */
+        say(b, "Random placement of %s", b->s->f.name[u->type]);
+        place_random(b, u, en->x, en->y);
+    }
+    u->pending = 0;
+    b->hits0[u->side] += u->hits;                          /* 22BCh */
+    spotting(b, u->x, u->y);
+    return 0;
 }
 
 /* ---------------- after the battle (ARAGON 6A14h-7421h) ---------------- */

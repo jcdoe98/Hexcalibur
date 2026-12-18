@@ -110,7 +110,7 @@ static int text_battle(void *user, soa_state *s, const soa_data *d, soa_battle_r
     if (!b) return 0;
     printf("  Battle controls: map | units [all] | hex X Y | move LIST DIRS.. | force LIST DIRS.. | fire LIST X Y\n"
            "  attack LIST DIR TYPE(1 Hand 2 Charge 3 Overrun) | cast UNIT SPELL X Y | spells UNIT | entrench LIST\n"
-           "  supply LIST | place UNIT X Y | auto [0-3] | end | quit | info   (LIST = 3,4,5; DIRS 1 N 2 NE 3 SE 4 S 5 SW 6 NW)\n");
+           "  supply LIST | pending | place UNIT X Y|r|d | auto [0-3] | end | quit | info   (LIST = 3,4,5; DIRS 1 N 2 NE 3 SE 4 S 5 SW 6 NW)\n");
     char line[256];
     int my_turn = soa_battle_advance(b), quit = 0;
     while (my_turn && !quit) {
@@ -167,7 +167,15 @@ static int text_battle(void *user, soa_state *s, const soa_data *d, soa_battle_r
                 int r = soa_battle_supply(b, ids, n, 1, &cost);
                 if (r < 0) report(r); else printf("  supplied for %.0f GP\n", cost);
             }
-            else if (!strcmp(cmd, "place")) report(soa_battle_place(b, atoi(a1), atoi(a2), atoi(a3)));
+            else if (!strcmp(cmd, "place")) {   /* place UNIT X Y | place UNIT r | place UNIT d */
+                int how = a2[0] == 'r' ? 1 : a2[0] == 'd' ? 2 : 0;
+                report(soa_battle_deploy(b, atoi(a1), how, atoi(a2), atoi(a3)));
+            }
+            else if (!strcmp(cmd, "pending")) {
+                soa_bpending p;
+                if (soa_battle_pending(b, &p)) printf("  %d %s: box %d,%d%s\n", p.unit, p.name, p.box_x, p.box_y, p.can_delay ? " (may delay)" : "");
+                else printf("  none\n");
+            }
             else if (!strcmp(cmd, "auto")) { soa_battle_automove(b, a1[0] ? atoi(a1) : 2); done = 1; }
             else if (!strcmp(cmd, "end")) done = 1;
             else if (!strcmp(cmd, "quit")) { soa_battle_quit(b); quit = done = 1; }

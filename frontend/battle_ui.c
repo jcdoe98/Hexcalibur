@@ -303,7 +303,12 @@ static void draw_battle(app *a)
         if (f && *soa_terrain_name(l, f) && n < 60) n += snprintf(t + n, sizeof t - (size_t)n, " %s", soa_terrain_name(l, f));
     }
     fe_text(a, x, y, C_DIM, "%.29s", t); y += 16;
-    fe_text(a, x, y, C_DIM, "Hex %d,%d  height %d", bu->cx, bu->cy, soa_battle_elevation(bu->b, bu->cx, bu->cy)); y += 20;
+    fe_text(a, x, y, C_DIM, "Hex %d,%d  height %d", bu->cx, bu->cy, soa_battle_elevation(bu->b, bu->cx, bu->cy)); y += 16;
+    {   /* the Hex command's readout (1985h) */
+        int miss, hand, vis;
+        soa_battle_hex_cover(bu->b, bu->cx, bu->cy, &miss, &hand, &vis);
+        fe_text(a, x, y, C_DIM, "Defense Miss:%d Hand:%d Vis:%d", miss, hand, vis); y += 20;
+    }
     int ids[64], m = units_here(bu, bu->cx, bu->cy, ids, 64, 0);
     if (!m && !visible(bu, bu->cx, bu->cy)) { fe_text(a, x, y, C_DIM, "Out of sight"); y += 16; }
     for (int i = 0; i < m && y < BAR_Y - 60; i++) {
@@ -328,7 +333,7 @@ static void draw_battle(app *a)
     case M_FIRE: hint = "Pick a target to fire at.  OK  BACK: cancel"; break;
     case M_ATTACK: hint = "Pick the hex next to you to attack.  OK  BACK"; break;
     case M_CAST: hint = "Pick the spell's target hex.  OK  BACK: cancel"; break;
-    case M_PLACE: hint = "Pick where to deploy.  OK  BACK: cancel"; break;
+    case M_PLACE: hint = "Select position.  OK: place here  BACK: other choices"; break;
     default: break;
     }
     if (a->status[0]) fe_text(a, 6, BAR_Y + 2, C_HI, "%s", a->status);
@@ -483,7 +488,7 @@ static void unit_orders(bui *bu)
         if (u.can_fire) can_fire = 1;
     }
     int atk = soa_battle_attack_types(bu->b, bu->sel, bu->nsel);
-    enum { O_MOVE, O_FORCE, O_ATTACK, O_FIRE, O_CAST, O_ENTRENCH, O_SUPPLY, O_PLACE, O_CANCEL };
+    enum { O_MOVE, O_FORCE, O_ATTACK, O_FIRE, O_CAST, O_ENTRENCH, O_SUPPLY, O_CANCEL };
     const char *opt[9];
     int act[9], n = 0;
     opt[n] = "Move"; act[n++] = O_MOVE;
@@ -493,7 +498,6 @@ static void unit_orders(bui *bu)
     if (bu->nsel == 1 && u0.can_cast && u0.spells > 0) { opt[n] = "Cast Spell"; act[n++] = O_CAST; }
     opt[n] = "Entrench"; act[n++] = O_ENTRENCH;
     opt[n] = "Supply"; act[n++] = O_SUPPLY;
-    if (in.turn <= 1) { opt[n] = "Place"; act[n++] = O_PLACE; }
     opt[n] = "Cancel"; act[n++] = O_CANCEL;
     char title[40];
     snprintf(title, sizeof title, "%.20s%s", u0.name, bu->nsel > 1 ? " +" : "");
@@ -554,16 +558,35 @@ static void unit_orders(bui *bu)
         if (fe_confirm(bu->a, "SUPPLY", q)) report(bu, soa_battle_supply(bu->b, bu->sel, bu->nsel, 1, &cost), "Supplied.");
         break;
     }
-    case O_PLACE:
-        if (target_mode(bu, M_PLACE)) {
-            int r = 0;
-            for (int i = 0; i < bu->nsel && r >= 0; i++) r = soa_battle_place(bu->b, bu->sel[i], bu->cx, bu->cy);
-            report(bu, r, NULL);
-        }
-        break;
     default: break;
     }
     bu->nsel = 0;
+}
+
+/* DeployArea (HEXWAR 1E9Dh): each arriving unit of yours is placed in its 5 x 5 box,
+   at random, or (first turn) held back a turn. The cursor starts at the box's second
+   row and column; BACK offers the other choices, as the original's menu does. */
+static void place_units(bui *bu)
+{
+    soa_bpending p;
+    while (!bu->a->quit && soa_battle_pending(bu->b, &p)) {
+        bu->cx = p.box_x + 1; bu->cy = p.box_y + 1;
+        scroll_to_cursor(bu);
+        fe_set_status(bu->a, "Select position of %s", p.name);
+        if (target_mode(bu, M_PLACE)) {
+            int r = soa_battle_deploy(bu->b, p.unit, 0, bu->cx, bu->cy);
+            if (r == SOA_BERR_RANGE) fe_set_status(bu->a, "Not in %s's deployment area.", p.name);
+            else if (r == SOA_BERR_STACK) fe_set_status(bu->a, "No room for %s there.", p.name);
+            continue;
+        }
+        const char *opt[2] = { "Random placement", "Delay until next turn" };
+        int k = fe_choose_simple(bu->a, p.name, opt, p.can_delay ? 2 : 1, 0);
+        if (k < 0) continue;
+        char q[64];
+        snprintf(q, sizeof q, "%s placement of %s ?", k == 0 ? "Random" : "Delay", p.name);
+        if (fe_confirm(bu->a, k == 0 ? "RANDOM" : "DELAY", q)) soa_battle_deploy(bu->b, p.unit, k == 0 ? 1 : 2, 0, 0);
+    }
+    bu->a->status[0] = 0;
 }
 
 static void status_screen(bui *bu)
@@ -685,6 +708,7 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
     soa_battle_info in;
     soa_battle_get_info(bu->b, &in);
     bu->cx = 12; bu->cy = 12;
+    place_units(bu);                             /* turn 0: yours arrive before anyone moves */
     int my_turn = soa_battle_advance(bu->b);
     for (int i = 0; i < in.units; i++) {
         soa_bunit_info u;
@@ -692,7 +716,7 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
     }
     scroll_to_cursor(bu);
     show_events(bu, "BEFORE YOUR TURN");
-    if (my_turn) set_status_battle(a, "Turn 1: you may Place your units in your deploy area.");
+    if (my_turn) place_units(bu);                /* reinforcements due now */
 
     while (my_turn && !a->quit) {
         refresh(bu);
@@ -712,6 +736,7 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
             char t[32];
             snprintf(t, sizeof t, "TURN %d", in.turn);
             show_events(bu, my_turn ? t : "");
+            if (my_turn) place_units(bu);
         }
     }
     if (a->quit) soa_battle_quit(bu->b);

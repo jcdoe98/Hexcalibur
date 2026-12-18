@@ -352,7 +352,8 @@ void soa_battle_free(soa_battle *b);
 void soa_battle_get_info(const soa_battle *b, soa_battle_info *info);
 int  soa_battle_unit(const soa_battle *b, int unit, soa_bunit_info *out);
 int  soa_battle_units_at(const soa_battle *b, int x, int y, int *out, int max);
-int  soa_battle_hex_hidden(const soa_battle *b, int x, int y);   /* a stack hostile to you, unseen */
+int  soa_battle_hex_hidden(const soa_battle *b, int x, int y);
+void soa_battle_hex_cover(const soa_battle *b, int x, int y, int *miss, int *hand, int *vis); /* Hex command */   /* a stack hostile to you, unseen */
 int  soa_battle_cell(const soa_battle *b, int layer, int x, int y);   /* type*256 + b*16 + a */
 int  soa_battle_elevation(const soa_battle *b, int x, int y);
 const char *soa_terrain_name(int layer, int type);
@@ -367,7 +368,9 @@ int  soa_battle_attack(soa_battle *b, const int *units, int n, int dir, int type
 int  soa_battle_entrench(soa_battle *b, const int *units, int n);
 int  soa_battle_supply(soa_battle *b, const int *units, int n, int commit, double *cost);
 int  soa_battle_cast_spell(soa_battle *b, int caster, int spell, int x, int y);
-int  soa_battle_place(soa_battle *b, int unit, int x, int y);
+typedef struct soa_bpending { int unit; char name[17]; int box_x, box_y, can_delay; } soa_bpending;
+int  soa_battle_pending(const soa_battle *b, soa_bpending *out);    /* 1: a unit of yours awaits a place */
+int  soa_battle_deploy(soa_battle *b, int unit, int how, int x, int y);  /* how: 0 at x,y, 1 random, 2 delay */
 const char *soa_battle_error_text(int err);
 
 /* spells: class 8 Ranger, 9 Priest, 10 Mage; n = 1-12 in the class list */
