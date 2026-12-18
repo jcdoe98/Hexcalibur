@@ -52,26 +52,26 @@ RND is a random number from 0 to 1. P is the caster's power.
 | Prayer | same formula, stored in a second protection slot, so it stacks with Bless | confirmed |
 | Rally | every unit in the target hex gains morale: Ranger min(100, 2P*RND + 10), Priest min(100, 5P*RND + 15); morale caps at 150. Units that reach 75 lose the shaken/entrenched status bits | confirmed |
 | Vigor | every unit in the hex gains vigor (roster word 4, the value attacks use up): Ranger min(100, 3P*RND + 10), Priest min(100, 5P*RND + 20); vigor caps at 100 | confirmed |
-| Haste | choose units; bonus = min(100, 20P / total weight + 20), weight = field 6 x figures. Heavy stacks get less. Applied to movement (likely) | formula confirmed |
+| Haste | chosen units; weight = sum of hits²/full; V = Ranger min(75, 16 + 16P/weight), Mage min(100, 20 + 20P/weight). Moves x (100+V)%, stamina - (2RND+RND)V/3; stamina below 0 becomes hits lost (half) | confirmed |
 | Heal | one unit regains Ranger (RND+1)*P + 2 or Priest (RND+2)*P + 4 hits, up to its maximum | confirmed |
-| Cure | units in the hex recover min(100, P*(0.75 + 0.75*RND))% of their hits (likely the whole hex) | likely |
+| Cure | every unit in the caster's hex recovers min(100, P*(0.75 + 0.75*RND))% of its full hits, a fresh roll each | confirmed |
 
 ### Attack and hindrance
 | Spell | Effect | Status |
 |---|---|---|
-| Fear | enemy morale drops by Ranger 4P*RND+20, Priest 3P*RND+20, Mage 5P*RND+15. Units falling below 25 become shaken (status bit 2) | confirmed |
-| Confuse | morale roll scaled by P; failing units are confused (status bit 2 set, other bits cleared) | likely |
-| Exhaust | targets lose 2P*RND + 20 vigor (likely roster word 4, the opposite of Vigor) | likely |
-| Slow | targets lose min(80, 4P*RND + 25)% of their remaining move points | confirmed |
+| Fear | morale of every unit in the hex drops by Ranger 4P*RND+20, Priest 3P*RND+20, Mage 5P*RND+15 (-10 past medium, -5 past short range). Units falling below 25 are dispersed (status bit 2) | confirmed |
+| Confuse | C = 5P+35 (-10/-5 by range); a unit is confused when RND*C > its morale **and it is already dispersed** (as compiled; = 0 was surely meant), which clears its entrenchment | confirmed |
+| Exhaust | every unit in the hex loses 2P*RND + 20 stamina (-10/-5 by range) | confirmed |
+| Slow | units in the hex lose min(80, 4P*RND + 25)% (Ranger code: 3P*RND + 15) of their moves, -10/-5 by range; fails on a friendly hex | confirmed |
 | Pyro | fireball: target must be within long range. Radius = P/6 hexes. Each enemy unit in the area takes (0.25 + 0.25*RND)*P hits; friendly units are spared | confirmed |
 | Disintegrate | short range only. Strength D = 2P*RND + 10. Walls and blocks in the target hex up to height D/20 are destroyed. If the hex is a city, its Structure and Fortification levels can each drop by 1 (chance 4D% and 3D%). **Every** unit in the hex takes D hits, friend or foe | confirmed |
-| Quake | radius Priest 0.25P*RND + 1, Mage P/5*RND + 1; random terrain and unit damage rolls in the area | likely |
+| Quake | short range, one hex. Q = Priest 0.25P*RND + 1, Mage P/5*RND + 1. Buildings, forts and gates lose Q levels, walls Q grades (gone if less); the city may lose Structure (25Q%, not below 1) and Fortification (20Q%). No harm to units | confirmed |
 
 ### Terrain and movement
 | Spell | Effect | Status |
 |---|---|---|
-| Grow / Wither | add or remove brush and forest in an area sized by P*RND | likely |
-| Mud / Dry | turn ground to mud or dry it out (area sized by P*RND) | likely |
+| Grow / Wither | every brush/forest layer in the hex gains / loses A levels (0-5; Wither clears a layer it exceeds). A = Ranger CINT(RND*P)\2+1, Priest \4 (Wither \2), Mage \5+1 (Wither \5); -1 past medium and short | confirmed |
+| Mud / Dry | Mud: the top mud-or-empty layer becomes mud +A (0-5). Dry: every mud layer loses A, cleared if exceeded. A as for Grow (Ranger \2+1, Mage \5+1 / \5) | confirmed |
 | Bridge | place a bridge over a river or stream hexside | likely |
 | Tower | place a tower | likely |
 | Teleport | move units up to P/3 + 1 hexes; they lose entrenchment | likely |
@@ -111,13 +111,6 @@ Disintegrate needs short range.
 with no moves, morale 150 and 9 spell points.
 
 ## In the port (battle.c)
-Every spell the computer uses is in, plus Heal (for the API). Rally, Vigor, Cure and Haste act on the caster's own hex.
-Approximations, to be checked against the code:
-* **Confuse:** an enemy unit is confused when morale − RND·5P < 50.
-* **Haste:** moves rise by the bonus %, stamina drops by half of it, and stamina below 0 turns into hits.
-* **Quake:** units in the radius take RND·P hits, and the terrain is unchanged.
-* **Mud, Dry, Grow, Wither:** they raise or lower the density of mud, or of brush and forest, in the target hex.
-
-Not ported yet:
-* Bridge, Tower and Teleport.
-* Disintegrate's effect on the city happens only when the hex is a City hex.
+Every spell is in. Rally, Vigor, Cure and Haste act on the caster's own hex.
+Approximations still open: Pyro's and Disintegrate's details as listed above were read from
+the code; Bridge, Tower, Teleport and Gate follow the handlers' shape.

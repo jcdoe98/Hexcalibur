@@ -759,40 +759,41 @@ static int fx_rally(soa_battle *b, bunit *u, int side, int v)
     return 0;
 }
 static int fx_vigor(soa_battle *b, bunit *u, int side, int v) { (void)b; (void)side; u->stamina = imin(100, u->stamina + v); return 0; }
-static int fx_fear(soa_battle *b, bunit *u, int side, int v)
+/* The aimed spells act on every unit in the target hex, whoever's it is. */
+static int fx_fear(soa_battle *b, bunit *u, int side, int v)      /* 80B2h */
 {
-    if (ally(u->side, side)) return 0;
+    (void)side;
     u->morale = imax(-50, u->morale - v);
-    if (u->morale < 25 && !(u->status & 2)) { u->status = (u->status & ~3) | 2; say(b, "%s Dispersed.", b->s->f.name[u->type]); }
+    if (u->morale < 25 && !(u->status & 2)) { u->status |= 2; say(b, "%s Dispersed.", b->s->f.name[u->type]); }
     return 0;
 }
+/* 823Ah: as compiled only a unit that is already dispersed (status bit 2) can be
+   confused, which clears its entrenchment; probably meant "not dispersed". */
 static int fx_confuse(soa_battle *b, bunit *u, int side, int v)
 {
-    if (ally(u->side, side)) return 0;
-    if (u->morale - rnd(b) * v < 50) { u->status = 2; say(b, "%s Confused.", b->s->f.name[u->type]); }
+    (void)side;
+    double r = rnd(b);
+    if (r * v > u->morale && (u->status & 2)) {
+        u->status = (u->status & ~3) | 2;
+        say(b, "%s Confused.", b->s->f.name[u->type]);
+    }
     return 0;
 }
-static int fx_exhaust(soa_battle *b, bunit *u, int side, int v) { (void)b; if (!ally(u->side, side)) u->stamina = imax(0, u->stamina - v); return 0; }
-static int fx_slow(soa_battle *b, bunit *u, int side, int v) { (void)b; if (!ally(u->side, side)) u->moves = soa_cint(u->moves * (100 - v) / 100.0); return 0; }
-static int fx_cure(soa_battle *b, bunit *u, int side, int v)
+static int fx_exhaust(soa_battle *b, bunit *u, int side, int v) { (void)b; (void)side; u->stamina = imax(0, u->stamina - v); return 0; }
+static int fx_slow(soa_battle *b, bunit *u, int side, int v) { (void)b; (void)side; u->moves = imax(0, soa_cint(u->moves - u->moves * (double)v / 100)); return 0; }
+
+/* Aimed spells (AimAt): fail past long range (3P + 6); weaker past medium and short.
+   Range is in thirds of a hex: 3 x hexes - 1. */
+static int aimed(int P, const bunit *c, int tx, int ty, int v, int med_pen, int short_pen)
 {
-    if (!ally(u->side, side)) return 0;
-    int add = soa_cint(stat(b, u, 1) * v / 100.0);
-    int nh = imin(stat(b, u, 1), u->hits + add);
-    b->hitsnow[u->side] += nh - u->hits;
-    u->hits = nh;
-    return 0;
+    int range = imax(0, soa_hex_distance(c->x, c->y, tx, ty) * 3 - 1);
+    int lng = 3 * P + 6, sh = soa_cint(lng / 3.0), med = sh * 2;
+    if (lng < range) return -1;
+    if (med < range) v -= med_pen;
+    if (sh < range) v -= short_pen;
+    return v;
 }
 static int fx_disint(soa_battle *b, bunit *u, int side, int v) { (void)side; damage(b, u, v, 0); return 0; }
-static int fx_haste(soa_battle *b, bunit *u, int side, int v)
-{
-    (void)b;
-    if (u->side != side) return 0;
-    u->moves += soa_cint(u->moves * v / 100.0);
-    u->stamina -= v / 2;
-    if (u->stamina < 0) { damage(b, u, -u->stamina / 4 + 1, 0); u->stamina = 0; }
-    return 0;
-}
 
 /* range check in the missile metric: 3 x hexes - 1 against long range 3P + 6 */
 static int in_range(int P, int x0, int y0, int x1, int y1, int short_only)
@@ -840,19 +841,41 @@ static int soa_battle_cast(soa_battle *b, int caster, int n, int tx, int ty)
             b->hitsnow[best->side] += nh - best->hits;
             best->hits = nh;
         } else ok = 0;
-    } else if (!strcmp(nm, "Cure")) {
-        int v = imin(100, soa_cint(P * (0.75 + 0.75 * rnd(b))));
-        each_in_hex(b, c->x, c->y, fx_cure, side, v);
+    } else if (!strcmp(nm, "Cure")) {                    /* 7DFEh: each unit rolls */
+        for (int i = 0; i < b->nu; i++) {
+            bunit *u = &b->u[i];
+            if (!u->alive || !u->placed || u->x != c->x || u->y != c->y) continue;
+            int v = imin(100, soa_cint(P * (0.75 + rnd(b) * 0.75)));
+            int add = imin(soa_cint(v * (double)stat(b, u, 1) / 100), stat(b, u, 1) - u->hits);
+            if (add > 0) {
+                b->hitsnow[u->side] += add;
+                u->hits = imin(stat(b, u, 1), u->hits + add);
+                say(b, "%s Healed %d hits.", b->s->f.name[u->type], add);
+            }
+        }
         say(b, "Cure spell cast.");
-    } else if (!strcmp(nm, "Haste")) {
+    } else if (!strcmp(nm, "Haste")) {                   /* 77AAh */
         int w = 0;
         for (int i = 0; i < b->nu; i++) {
             bunit *u = &b->u[i];
-            if (u->alive && u->placed && u->x == c->x && u->y == c->y && u->side == side) w += stat(b, u, 6) * figures(b, u);
+            if (u->alive && u->placed && u->x == c->x && u->y == c->y && u->side == side)
+                w += soa_cint((double)u->hits * u->hits / imax(1, stat(b, u, 1)));
         }
-        int v = imin(100, soa_cint(20.0 * P / imax(1, w) + 20));
-        each_in_hex(b, c->x, c->y, fx_haste, side, v);
-        say(b, "Units Hasted.");
+        if (!w) ok = 0;
+        else {
+            int v = cls == 8 ? imin(75, soa_cint(16 + 16.0 * P / w)) : imin(100, soa_cint(20 + 20.0 * P / w));
+            for (int i = 0; i < b->nu; i++) {
+                bunit *u = &b->u[i];
+                if (!u->alive || !u->placed || u->x != c->x || u->y != c->y || u->side != side) continue;
+                u->moves = soa_cint(u->moves * (v + 100) / 100.0);
+                double r1 = rnd(b), r2 = rnd(b);
+                u->stamina = soa_cint(u->stamina - (r1 * 2 + r2) * v / 3);
+                int hurt = 0;
+                if (u->stamina < 0) { hurt = soa_cint(-u->stamina * 0.5); u->stamina = 0; }
+                damage(b, u, hurt, 1);                     /* overworked: hurt */
+            }
+            say(b, "Units Hasted %d%%.", v);
+        }
     } else if (!strcmp(nm, "Gate")) {
         if (b->nu >= MAXU) ok = 0;
         else {   /* 8EB6h: a type 110-113 unit appears beside the caster */
@@ -871,17 +894,23 @@ static int soa_battle_cast(soa_battle *b, int caster, int n, int tx, int ty)
         else if (!in_range(P, c->x, c->y, tx, ty, short_only)) ok = 0;
         else if (!strcmp(nm, "Fear")) {
             int v = cls == 8 ? soa_cint(20 + 4 * P * rnd(b)) : cls == 9 ? soa_cint(20 + 3 * P * rnd(b)) : soa_cint(15 + 5 * P * rnd(b));
-            each_in_hex(b, tx, ty, fx_fear, side, v);
-            say(b, "Units Frightened.");
+            v = aimed(P, c, tx, ty, v, 10, 5);
+            if (v < 1) ok = 0;
+            else { each_in_hex(b, tx, ty, fx_fear, side, v); say(b, "Units Frightened %d.", v); }
         } else if (!strcmp(nm, "Confuse")) {
-            each_in_hex(b, tx, ty, fx_confuse, side, 5 * P);
-            say(b, "Units Confused.");
+            int v = aimed(P, c, tx, ty, 5 * P + 35, 10, 5);
+            if (v < 1) ok = 0;
+            else { each_in_hex(b, tx, ty, fx_confuse, side, v); say(b, "Units Confused. %d", v); }
         } else if (!strcmp(nm, "Exhaust")) {
-            each_in_hex(b, tx, ty, fx_exhaust, side, soa_cint(2 * P * rnd(b) + 20));
-            say(b, "Units Exhausted.");
+            int v = aimed(P, c, tx, ty, imax(0, soa_cint(20 + rnd(b) * P * 2)), 10, 5);
+            if (v < 1) ok = 0;
+            else { each_in_hex(b, tx, ty, fx_exhaust, side, v); say(b, "Units Exhausted. %d", v); }
         } else if (!strcmp(nm, "Slow")) {
-            each_in_hex(b, tx, ty, fx_slow, side, imin(80, soa_cint(4 * P * rnd(b) + 25)));
-            say(b, "Units Slowed.");
+            int v = cls == 8 ? imin(80, soa_cint(15 + rnd(b) * P * 3)) : imin(80, soa_cint(25 + rnd(b) * P * 4));
+            v = aimed(P, c, tx, ty, v, 10, 5);
+            int hs = hex_side(b, tx, ty);
+            if (v < 1 || (hs >= 0 && ally(hs, side))) ok = 0;
+            else { each_in_hex(b, tx, ty, fx_slow, side, v); say(b, "Units Slowed %d%%.", v); }
         } else if (!strcmp(nm, "Pyro")) {
             int radius = P / 6;
             int dealt = 0;
@@ -907,31 +936,58 @@ static int soa_battle_cast(soa_battle *b, int caster, int n, int tx, int ty)
             }
             each_in_hex(b, tx, ty, fx_disint, side, D);
             say(b, "Disintegrate: %d Hits.", D);
-        } else if (!strcmp(nm, "Quake")) {
-            int radius = cls == 9 ? soa_cint(0.25 * P * rnd(b) + 1) : soa_cint(P / 5.0 * rnd(b) + 1);
-            for (int i = 0; i < b->nu; i++) {
-                bunit *u = &b->u[i];
-                if (u->alive && u->placed && soa_hex_distance(u->x, u->y, tx, ty) <= radius)
-                    damage(b, u, soa_cint(rnd(b) * P), 0);
-            }
-            say(b, "Earthquake Cast.");
-        } else if (!strcmp(nm, "Mud") || !strcmp(nm, "Dry") || !strcmp(nm, "Grow") || !strcmp(nm, "Wither")) {
-            int want = (!strcmp(nm, "Mud") || !strcmp(nm, "Dry")) ? 3 : 1;   /* Mud, or Brush/Forest */
-            int grow = !strcmp(nm, "Mud") || !strcmp(nm, "Grow");
-            int done = 0;
-            for (int l = 1; l < 4 && !done; l++) {
-                int t = b->map[l][ty][tx] >> 8, a = b->map[l][ty][tx] & 15;
-                if ((want == 3 && t == 3) || (want == 1 && (t == 1 || t == 2))) {
-                    a = grow ? imin(15, a + 1 + soa_cint(P * rnd(b) / 4)) : a - 1 - soa_cint(P * rnd(b) / 4);
-                    b->map[l][ty][tx] = a < 0 ? 0 : (t << 8) + a;
-                    done = 1;
+        } else if (!strcmp(nm, "Quake")) {                /* 905Dh: short range, one hex */
+            if (!in_range(P, c->x, c->y, tx, ty, 1)) ok = 0;
+            else {
+                int q = cls == 9 ? soa_cint(1 + rnd(b) * P * 0.25) : soa_cint(1 + rnd(b) * P / 5.0);
+                for (int l = 3; l >= 1; l--) {             /* buildings and walls crack */
+                    int *cell = &b->map[l][ty][tx], t, a, bb;
+                    cell_split(*cell, &t, &a, &bb);
+                    if (t >= 6 && t < 9) *cell = q > a ? 0 : (t << 8) - q + a;
+                    if (t >= 16 && t < 19) *cell = t - 16 < q ? 0 : (bb << 4) + ((t - q) << 8) + a;
                 }
+                int city = b->s->bset.city;
+                if (city >= 0 && city < SOA_CITIES) {
+                    int *st = &b->s->t[T_DEVEL][SEC_STRUCT][city], *fo = &b->s->t[T_DEVEL][SEC_FORT][city];
+                    double r1 = rnd(b);
+                    if (25 * q > r1 * 100 && *st > 1) (*st)--;
+                    double r2 = rnd(b);
+                    if (20 * q > r2 * 100 && *fo > 0) (*fo)--;
+                }
+                say(b, "Earthquake %d.", q);
             }
-            if (!done && grow && want == 3)
-                for (int l = 1; l < 4 && !done; l++)
-                    if (!b->map[l][ty][tx]) { b->map[l][ty][tx] = 0x300 + imin(15, 1 + soa_cint(P * rnd(b) / 4)); done = 1; }
+        } else if (!strcmp(nm, "Mud") || !strcmp(nm, "Dry") || !strcmp(nm, "Grow") || !strcmp(nm, "Wither")) {
+            /* 844Ch / 8618h / 8810h / 89A1h. Amount by class, 1 less past medium and
+               past short. Grow and Wither change every brush or forest layer (Wither
+               clears one it exceeds); Mud thickens the first mud or empty layer from the
+               top; Dry thins every mud layer. Levels stay within 0-5. */
+            int grow = !strcmp(nm, "Grow"), wither = !strcmp(nm, "Wither"), mud = !strcmp(nm, "Mud");
+            int r = soa_cint(rnd(b) * P), A;
+            if (grow) A = cls == 8 ? r / 2 + 1 : cls == 9 ? r / 4 : r / 5 + 1;
+            else if (wither) A = cls == 8 ? r / 2 + 1 : cls == 9 ? r / 2 : r / 5;
+            else if (mud) A = cls == 8 ? r / 2 + 1 : r / 5 + 1;
+            else A = cls == 8 ? r / 2 + 1 : r / 5;
+            A = aimed(P, c, tx, ty, A, 1, 1);
+            int done = 0;
+            if (A >= 1)
+                for (int l = 3; l >= 1; l--) {
+                    int *cell = &b->map[l][ty][tx], t, a2, bb;
+                    cell_split(*cell, &t, &a2, &bb);
+                    if ((grow || wither) && (t == 1 || t == 2)) {
+                        if (grow) *cell = clampi(A + a2, 0, 5) + (t << 8);
+                        else *cell = A <= a2 ? clampi(a2 - A, 0, 5) + (t << 8) : 0;
+                        done = 1;
+                    } else if (mud && (t == 3 || t == 0)) {
+                        *cell = clampi(A + a2, 0, 5) + 0x300;
+                        done = 1;
+                        break;
+                    } else if (!grow && !wither && !mud && t == 3) {
+                        *cell = A <= a2 ? clampi(a2 - A, 0, 5) + (t << 8) : 0;
+                        done = 1;
+                    }
+                }
             if (!done) ok = 0;
-            else say(b, "%s.", grow ? (want == 3 ? "Create Mud" : "Plant Growth") : (want == 3 ? "Dry ground" : "Plants Wither"));
+            else say(b, "%s.", grow ? "Plant Growth" : wither ? "Plants Wither" : mud ? "Create Mud" : "Dry ground");
         } else if (!strcmp(nm, "Bridge")) {   /* 8B57h: a path across the river, short range */
             if (!in_range(P, c->x, c->y, tx, ty, 1)) ok = 0;
             else {
