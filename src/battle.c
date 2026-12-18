@@ -396,6 +396,17 @@ static int group_weight(const soa_battle *b, const group *g)
     return w;
 }
 
+static int hex_weight(const soa_battle *b, int x, int y)
+{
+    int w = 0;
+    for (int i = 0; i < b->nu; i++) {
+        const bunit *u = &b->u[i];
+        if (u->alive && u->placed && u->x == x && u->y == y)
+            w += soa_cint((double)u->hits * u->hits / imax(1, stat(b, u, 1)));
+    }
+    return w;
+}
+
 /* 3DA4h / 4D22h / 4F66h: monsters (types 100-109 loot, 100-117 kill) standing in
    buildings of a city that isn't the enemy's. */
 static int town_size(const soa_battle *b, int x, int y, int lo, int hi, int plus)
@@ -1055,38 +1066,85 @@ static int find_target(soa_battle *b, const group *g, int cautious, int *tx, int
     return bestD <= 950;
 }
 
-static void move_group(soa_battle *b, group *g, int gx, int gy, int force, int flee_from_x, int flee_from_y, int flee)
+
+/* 5897h-59F6h: what a move costs each unit of the group: the moves, stamina (3 x the
+   share of its moves used), an entrenchment (and with it a dispersal), and on a forced
+   march morale (10 x the share of its own movement). */
+static void move_costs(soa_battle *b, group *g, int spent, int budget, int force)
 {
-    int k = group_k(b, g);
-    int budget = group_moves(b, g);
-    if (force) budget = soa_cint(budget * 1.5);
-    int spent = 0;
-    while (spent < budget) {
-        int dir = flee ? opposite(dir_toward(g->x, g->y, flee_from_x, flee_from_y)) : dir_toward(g->x, g->y, gx, gy);
-        if (!dir) break;
-        int moved = 0;
-        for (int tries = 0; tries < 6 && !moved; tries++) {
-            int d2 = tries ? ((dir - 1 + (tries % 2 ? tries / 2 + 1 : 6 - tries / 2)) % 6) + 1 : dir;
-            int nx, ny;
-            int c = step_cost(b, g->x, g->y, d2, k, &nx, &ny);
-            if (c < 0) continue;
-            int hs = hex_side(b, nx, ny);
-            if (hs >= 0 && !ally(hs, g->side)) continue;
-            int sp = 0;
-            for (int i = 0; i < g->n; i++) { bunit *u = &b->u[g->idx[i]]; sp += soa_cint((double)stat(b, u, 6) * stat(b, u, 0) * u->hits / imax(1, stat(b, u, 1))); }
-            if (hs >= 0 && stack_points(b, nx, ny) + sp > STACK_LIMIT) continue;
-            if (!flee && soa_hex_distance(nx, ny, gx, gy) >= soa_hex_distance(g->x, g->y, gx, gy) && tries) continue;
-            for (int i = 0; i < g->n; i++) { bunit *u = &b->u[g->idx[i]]; u->x = nx; u->y = ny; u->status &= ~1; }
-            g->x = nx; g->y = ny;
-            spent += c; moved = 1;
-        }
-        if (!moved || (g->x == gx && g->y == gy)) break;
-    }
     for (int i = 0; i < g->n; i++) {
         bunit *u = &b->u[g->idx[i]];
         u->moves = imax(0, u->moves - spent);
-        if (force) u->morale = imax(-50, u->morale - 10 * spent / imax(1, stat(b, u, 5)));
+        u->stamina = imax(1, soa_cint(u->stamina - 3.0 * spent / imax(1, budget)));
+        if (u->status & 1) u->status &= ~3;
+        if (force) u->morale = imax(1, soa_cint(u->morale - 10.0 * spent / imax(1, stat(b, u, 5))));
     }
+}
+
+static void destination(soa_battle *b, const group *g, int G, int tx, int ty, int d, int *gxp, int *gyp);
+
+/* MoveUnits for the computer (5159h-5AC1h). Step by step toward the destination,
+   re-aimed now and then (a quarter of the steps look for a new target). A step's
+   direction wobbles more with each failed try (20 at most); the way just come is
+   barred, and early in the hex's orders the two ways beside it too. A frightened
+   group (20 - 30 RND above its morale) runs instead, and off the map if it reaches
+   the edge. Stepping into an enemy hex is an attack. */
+static void ai_move(soa_battle *b, group *g, int G, int mor, int force, int tx, int ty, int reach,
+                    int all_dug_in, int early)
+{
+    int s = g->side, k = group_k(b, g);
+    int budget = group_moves(b, g);
+    if (force) budget = soa_cint(budget * 1.5);
+    int spent = 0, blocked[7] = { 0 }, nblocked = 0, flee = 0;
+    for (;;) {
+        if (rnd(b) < 0.25) find_target(b, g, G < 5, &tx, &ty);           /* 51A9h */
+        int d = 3 * soa_hex_distance(g->x, g->y, tx, ty);
+        int gx, gy;
+        destination(b, g, G, tx, ty, d, &gx, &gy);
+        if (20 - rnd(b) * 30 > mor) {                                      /* 51D5h */
+            if (!flee && ally(s, 3)) say(b, "Units Retreating.");
+            flee = 1;
+        }
+        if (!flee && d <= reach * 0.5 && d > 0 && !all_dug_in) break;     /* in range: stay */
+        int dir = 0, tries = 0;
+        while (tries < 20 && (dir == 0 || blocked[dir])) {                /* 52B0h */
+            int d0 = dir_toward(g->x, g->y, gx, gy);
+            dir = soa_cint(d0 + 12 + (0.5 - rnd(b)) * tries / 3) % 6;
+            if (dir == 0) dir = 6;
+            if (G + 12 >= d && d > 0 && flee) dir = opposite(dir);
+            tries++;
+        }
+        if (tries >= 20 || nblocked > 3 || budget <= spent) break;
+        int nx, ny;
+        if (!neighbour(g->x, g->y, dir, &nx, &ny)) {
+            if (flee) {                                                    /* 5847h: gone */
+                for (int i = 0; i < g->n; i++) b->u[g->idx[i]].placed = 0;
+                say(b, "%s units leave the field.", b->s->bset.name[s]);
+                return;
+            }
+            blocked[dir] = 1; nblocked++; continue;
+        }
+        int c = step_cost(b, g->x, g->y, dir, k, &nx, &ny);
+        int hs = hex_side(b, nx, ny);
+        int hostile = hs >= 0 && !ally(hs, s);
+        if (c < 0 || (flee && hostile)) { blocked[dir] = 1; nblocked++; continue; }
+        if (!hostile && hs >= 0 && hex_weight(b, nx, ny) + group_weight(b, g) > STACK_LIMIT) {
+            blocked[dir] = 1; nblocked++; continue;
+        }
+        spent += c;
+        if (hostile) {                                                     /* contact: attack */
+            move_costs(b, g, spent, budget, force);
+            melee(b, g, nx, ny, dir, 0);
+            return;
+        }
+        for (int i = 0; i < g->n; i++) { bunit *u = &b->u[g->idx[i]]; u->x = nx; u->y = ny; }
+        g->x = nx; g->y = ny;
+        for (int i = 1; i <= 6; i++) blocked[i] = 0;                       /* 575Eh */
+        nblocked = 0;
+        if (early) { blocked[opposite(dir % 6 + 1)] = 1; blocked[opposite(dir == 1 ? 6 : dir - 1)] = 1; }
+        blocked[opposite(dir)] = 1;
+    }
+    move_costs(b, g, spent, budget, force);
 }
 
 static void ai_group(soa_battle *b, group *g)
@@ -1129,33 +1187,8 @@ static void ai_group(soa_battle *b, group *g)
     int dist = soa_hex_distance(g->x, g->y, tx, ty);
     int d = 3 * dist;
 
-    /* 51D5h: a group may break and run */
-    if (20 - rnd(b) * 30 > mor) {
-        say(b, "%s units flee.", b->s->bset.name[s]);
-        move_group(b, g, 12, 12, 0, tx, ty, 1);
-        return;
-    }
-    /* 391Eh: where to head, a blend of target and the map centre */
-    /* In a city the defenders (the enemy in its own city, you and your ally in yours)
-       hold toward the centre as caution rises; attackers close in only on a target
-       within 15 - G/2 thirds of a hex. In the open the same reach applies. */
-    int gx = tx, gy = ty;   /* 47A2h: far away, head straight for it */
-    int c = b->s->bset.city, near = d > 0 && d < 15 - G * 0.5;
-    if (!(G + 10 > d && d > 0)) { /* keep the target */ }
-    else if (c >= 0 && c <= 19) {
-        gx = 12; gy = 12;
-        int status = b->s->v10[ROW_STATUS][c];
-        int defending = (!ally(s, 3) && status >= 300) || (ally(s, 3) && status < 300);
-        if (defending) {
-            if (G < 10) { gx = soa_cint(((10 - G) * tx + 12.0 * G) / 10); gy = soa_cint(((10 - G) * ty + 12.0 * G) / 10); }
-        } else if (near) {
-            gx = soa_cint(((15 - G) * tx + (G * 12.0 + 60)) / 20); gy = soa_cint(((15 - G) * ty + (G * 12.0 + 60)) / 20);
-        }
-    } else if (near) {
-        if (G > 5) { gx = soa_cint(((15 - G) * tx + (G * 12.0 - 60)) / 10); gy = soa_cint(((15 - G) * ty + (G * 12.0 - 60)) / 10); }
-        else { gx = tx; gy = ty; }
-    } else { gx = 12; gy = 12; }
-    gx = clampi(gx, 0, BM - 1); gy = clampi(gy, 0, BM - 1);
+    int gx, gy;
+    destination(b, g, G, tx, ty, d, &gx, &gy);
 
     int T = 0;   /* threat estimate (B03Bh), approx. */
     if (dist == 1 && 2 * G - 10 * b->attempts < T + 10 && d <= G / 2 + 5 + 3) {
@@ -1179,11 +1212,47 @@ static void ai_group(soa_battle *b, group *g)
         melee(b, g, tx, ty, dir_toward(g->x, g->y, tx, ty), 0);
         return;
     }
-    int force = 50 + 50 * rnd(b) > mor + 50;   /* 4A1Eh, approx. threshold */
-    move_group(b, g, gx, gy, force, 0, 0, 0);
-    /* arriving next to the enemy with moves left: attack */
-    if (group_moves(b, g) > 0 && soa_hex_distance(g->x, g->y, tx, ty) == 1 && G < 10)
-        melee(b, g, tx, ty, dir_toward(g->x, g->y, tx, ty), 0);
+    /* 49E3h: a forced march if the group is fresh enough (stamina) and able (morale
+       50+, nearly full moves) */
+    int stam = 0, can_force = 1, dug_in = 1, minsr = 29999;
+    for (int i = 0; i < g->n; i++) {
+        bunit *u = &b->u[g->idx[i]];
+        stam += u->stamina;
+        if (u->morale < 50 || u->moves < stat(b, u, 5) * 0.9) can_force = 0;
+        if (!(u->status & 1)) dug_in = 0;
+        minsr = imin(minsr, stat(b, u, 14));
+    }
+    int force = 50 + rnd(b) * 50 <= (double)stam / g->n && can_force;
+    int reach = soa_cint(minsr + rnd(b) * (5 + G * 0.5));
+    (void)gx; (void)gy;
+    ai_move(b, g, G, mor, force, tx, ty, reach, dug_in, b->attempts < 2);
+}
+
+static void destination(soa_battle *b, const group *g, int G, int tx, int ty, int d, int *gxp, int *gyp)
+{
+    int s = g->side;
+    /* 391Eh: where to head, a blend of target and the map centre */
+    /* In a city the defenders (the enemy in its own city, you and your ally in yours)
+       hold toward the centre as caution rises; attackers close in only on a target
+       within 15 - G/2 thirds of a hex. In the open the same reach applies. */
+    int gx = tx, gy = ty;   /* 47A2h: far away, head straight for it */
+    int c = b->s->bset.city, near = d > 0 && d < 15 - G * 0.5;
+    if (!(G + 10 > d && d > 0)) { /* keep the target */ }
+    else if (c >= 0 && c <= 19) {
+        gx = 12; gy = 12;
+        int status = b->s->v10[ROW_STATUS][c];
+        int defending = (!ally(s, 3) && status >= 300) || (ally(s, 3) && status < 300);
+        if (defending) {
+            if (G < 10) { gx = soa_cint(((10 - G) * tx + 12.0 * G) / 10); gy = soa_cint(((10 - G) * ty + 12.0 * G) / 10); }
+        } else if (near) {
+            gx = soa_cint(((15 - G) * tx + (G * 12.0 + 60)) / 20); gy = soa_cint(((15 - G) * ty + (G * 12.0 + 60)) / 20);
+        }
+    } else if (near) {
+        if (G > 5) { gx = soa_cint(((15 - G) * tx + (G * 12.0 - 60)) / 10); gy = soa_cint(((15 - G) * ty + (G * 12.0 - 60)) / 10); }
+        else { gx = tx; gy = ty; }
+    } else { gx = 12; gy = 12; }
+    gx = clampi(gx, 0, BM - 1); gy = clampi(gy, 0, BM - 1);
+    *gxp = gx; *gyp = gy;
 }
 
 static void ai_side(soa_battle *b, int side)
@@ -1608,15 +1677,11 @@ int soa_battle_move(soa_battle *b, const int *units, int n, const int *dirs, int
         int hs = hex_side(b, nx, ny);
         if (hs >= 0 && !ally(hs, g.side)) { if (!steps) return SOA_BERR_ENEMY; break; }
         if (hs >= 0 && stack_points(b, nx, ny) + sp > STACK_LIMIT) { if (!steps) return SOA_BERR_STACK; break; }
-        for (int i = 0; i < g.n; i++) { bunit *u = &b->u[g.idx[i]]; u->x = nx; u->y = ny; u->status &= ~1; }
+        for (int i = 0; i < g.n; i++) { bunit *u = &b->u[g.idx[i]]; u->x = nx; u->y = ny; }
         g.x = nx; g.y = ny;
         spent += c; steps++;
     }
-    for (int i = 0; i < g.n; i++) {
-        bunit *u = &b->u[g.idx[i]];
-        u->moves = imax(0, u->moves - spent);
-        if (force) u->morale = imax(-50, u->morale - 10 * spent / imax(1, stat(b, u, 5)));
-    }
+    move_costs(b, &g, spent, budget, force);
     return steps;
 }
 
