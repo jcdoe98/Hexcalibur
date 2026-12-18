@@ -21,9 +21,5 @@ this file lists what is still open.
   step with wobble and barred directions, re-targeting, running (and leaving the map),
   stepping into an enemy hex to attack, the attack strength from the moves left, the
   threat check per step (ThreatEstimate B03Bh).
-- **Shared hexes.** In the original an attacker moves *into* the enemy hex, under the
-  enemy's units, and the fight happens there; the port keeps the attacker next door.
-  The outcome is the same (the step is paid, holding pushes them back with 2 moves lost,
-  a fall-back leaves them the hex), but nothing else can happen to them meanwhile.
 
 ## World (ARAGON)

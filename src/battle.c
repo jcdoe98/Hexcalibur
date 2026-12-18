@@ -29,6 +29,7 @@ typedef struct bunit {
     int hits, moves, stamina, morale, ammo, status;   /* roster words 2-7 */
     int x, y, alive, placed;
     int pending;                 /* yours, waiting to be placed: its entry + 1 */
+    int stamp;                   /* place in its hex's list (HEX/RO chain): higher = nearer the top */
 } bunit;
 
 
@@ -51,6 +52,7 @@ struct soa_battle {
     int contact;                 /* 89F2h: attack strength from moves left, 0 = any */
     int last_fire_hits;          /* 8B38h */
     unsigned char hidden[BM][BM];/* HEX() < 0: no one hostile to the stack there sees it */
+    int top_stamp, bottom_stamp; /* for the stacks' order, see on_top() */
     int face;                    /* 89F6h: the hexside walls are judged from; set by the
                                     last step taken (back toward where it came from) and by
                                     ThreatEstimate, so missile fire sees a stale value */
@@ -60,6 +62,27 @@ static int imin(int a, int b) { return a < b ? a : b; }
 static int imax(int a, int b) { return a > b ? a : b; }
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 static int ally(int a, int b) { return ((a ^ b) & 1) == 0; }      /* FN 1B1h: sides 0+2, 1+3 */
+
+/* The original keeps each hex's units as a list (HEX() the first, RO() the next). A group
+   that moves onto a hex goes on top (MoveStack); one that steps into an enemy hex goes
+   under the enemy, and defenders falling back go under whoever is already there. The
+   port keeps the order as a stamp per unit; a group keeps its own order either way. */
+static void on_top(soa_battle *b, const int *idx, int n)
+{
+    for (int i = n - 1; i >= 0; i--) b->u[idx[i]].stamp = ++b->top_stamp;
+}
+static void on_bottom(soa_battle *b, const int *idx, int n)
+{
+    for (int i = 0; i < n; i++) b->u[idx[i]].stamp = --b->bottom_stamp;
+}
+static void stack_sort(const soa_battle *b, int *idx, int n)      /* top first */
+{
+    for (int i = 1; i < n; i++) {
+        int v = idx[i], j = i;
+        while (j > 0 && b->u[idx[j - 1]].stamp < b->u[v].stamp) { idx[j] = idx[j - 1]; j--; }
+        idx[j] = v;
+    }
+}
 static int stat(const soa_battle *b, const bunit *u, int f) { return b->s->f.types[u->type][f]; }
 static double rnd(soa_battle *b) { return soa_rnd(b->s); }
 static int opposite(int dir) { return dir > 3 ? dir - 3 : dir + 3; }   /* FN 1CEh */
@@ -573,10 +596,11 @@ static void hex_units(const soa_battle *b, int x, int y, int side, group *g, int
     for (int i = 0; i < b->nu; i++) {
         const bunit *u = &b->u[i];
         if (u->alive && u->placed && u->x == x && u->y == y && (want_ally ? ally(u->side, side) : !ally(u->side, side))) {
-            if (!g->n) g->side = u->side;
             g->idx[g->n++] = i;
         }
     }
+    stack_sort(b, g->idx, g->n);
+    if (g->n) g->side = b->u[g->idx[0]].side;
 }
 
 /* ---------------- spotting (BFF8h, B9BFh, C2B9h) ---------------- */
@@ -848,10 +872,7 @@ static void melee_fight(soa_battle *b, group *att, int tx, int ty, int dir, int 
     int alive_att = 0;
     for (int i = 0; i < att->n; i++) alive_att += b->u[att->idx[i]].alive;
     hex_units(b, tx, ty, att->side, &def, 0);
-    if (!def.n) {   /* hex taken: the attackers are already in it */
-        for (int i = 0; i < att->n; i++) if (b->u[att->idx[i]].alive) { b->u[att->idx[i]].x = tx; b->u[att->idx[i]].y = ty; }
-        return;
-    }
+    if (!def.n) return;   /* hex taken: the attackers are already in it */
     if (!alive_att) { say(b, "All Attackers Eliminated!"); return; }
     /* AAFBh: the defenders hold, and the attackers are pushed back out (AB03h) */
     int hold = 50 + dMor + 50 / R - rnd(b) * 100 >= aMor;
@@ -873,7 +894,7 @@ static void melee_fight(soa_battle *b, group *att, int tx, int ty, int dir, int 
             u->x = nx; u->y = ny;
             if (u->status & 1) u->status &= ~3;           /* dug-in units lose it */
         }
-        for (int i = 0; i < att->n; i++) if (b->u[att->idx[i]].alive) { b->u[att->idx[i]].x = tx; b->u[att->idx[i]].y = ty; }
+        on_bottom(b, def.idx, def.n);                     /* AE40h: under those already there */
         fell_x = nx; fell_y = ny;
         return;
     }
@@ -890,7 +911,21 @@ static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced
     int ax = att->x, ay = att->y;
     show_stack(b, tx, ty); show_stack(b, ax, ay);
     fell_x = -1;
-    melee_fight(b, att, tx, ty, dir, forced);
+    /* MoveStack: the attackers step in, under the enemy on top (Contact = 1) */
+    for (int i = 0; i < att->n; i++) { b->u[att->idx[i]].x = tx; b->u[att->idx[i]].y = ty; }
+    on_bottom(b, att->idx, att->n);
+    melee_fight(b, att, tx, ty, dir, forced);    /* (att->x, y: where they came from, FromElev) */
+    group def;
+    hex_units(b, tx, ty, att->side, &def, 0);
+    if (def.n) {        /* AB00h: the enemy still holds it: out again, on top of their old hex */
+        int live[MAXU], n = 0;
+        for (int i = 0; i < att->n; i++) {
+            bunit *u = &b->u[att->idx[i]];
+            u->x = ax; u->y = ay;
+            if (u->alive) live[n++] = att->idx[i];
+        }
+        on_top(b, live, n);
+    } else { att->x = tx; att->y = ty; }
     if (fell_x >= 0) { show_stack(b, fell_x, fell_y); show_stack(b, tx, ty); spotting(b, ax, ay); }
     else { spotting(b, tx, ty); spotting(b, ax, ay); }
 }
@@ -1491,6 +1526,7 @@ static void ai_move(soa_battle *b, group *g, int G, int mor, int force, int tx, 
             return;
         }
         for (int i = 0; i < g->n; i++) { bunit *u = &b->u[g->idx[i]]; u->x = nx; u->y = ny; }
+        on_top(b, g->idx, g->n);
         int ox = g->x, oy = g->y;
         g->x = nx; g->y = ny; b->face = opposite(dir);
         spot_around(b, s, nx, ny);                                         /* 5711h */
@@ -1980,6 +2016,7 @@ int soa_battle_units_at(const soa_battle *b, int x, int y, int *out, int max)
     int n = 0;
     for (int i = 0; i < b->nu && n < max; i++)
         if (b->u[i].alive && b->u[i].placed && b->u[i].x == x && b->u[i].y == y) out[n++] = i;
+    stack_sort(b, out, n);
     return n;
 }
 
@@ -2068,6 +2105,7 @@ int soa_battle_move(soa_battle *b, const int *units, int n, const int *dirs, int
         if (hs >= 0 && !ally(hs, g.side)) { if (!steps) return SOA_BERR_ENEMY; break; }
         if (hs >= 0 && stack_points(b, nx, ny) + sp > STACK_LIMIT) { if (!steps) return SOA_BERR_STACK; break; }
         for (int i = 0; i < g.n; i++) { bunit *u = &b->u[g.idx[i]]; u->x = nx; u->y = ny; }
+        on_top(b, g.idx, g.n);
         int ox = g.x, oy = g.y;
         g.x = nx; g.y = ny; b->face = opposite(dirs[s]);
         spot_around(b, g.side, nx, ny);
