@@ -32,6 +32,7 @@ typedef struct bui {
     soa_battle *b;
     soa_io io;
     int cx, cy, scroll;
+    fe_window win;               /* the classic view's scroll position (MVCURS/POSWINDOW) */
     int classic;                 /* the original's map window, twice the size */
     int mode, sel[MAXSEL], nsel, spell;
     int dirs[BM * BM], ndirs, path[BM * BM], pathn, budget;
@@ -67,14 +68,7 @@ static int is_ally(int a, int b) { return (a & 1) == (b & 1); }
 /* ---- geometry (same layout as the world map) ---- */
 #define CK 2
 #define CELL (32 * CK)
-static void classic_scroll(const bui *bu, int *sx, int *sy)
-{
-    *sx = bu->cx - 4; *sy = bu->cy - 2;
-    if (*sx > BM - 10) *sx = BM - 10;
-    if (*sy > BM - 5) *sy = BM - 5;
-    if (*sx < 0) *sx = 0;
-    if (*sy < 0) *sy = 0;
-}
+static void classic_scroll(const bui *bu, int *sx, int *sy) { *sx = bu->win.sx; *sy = bu->win.sy; }
 
 static void origin(const bui *bu, int x, int y, int *ox, int *oy)
 {
@@ -262,13 +256,23 @@ static void draw_units(bui *bu, int x, int y)
     if (u.side == 3 && !moves) c = 0x2a3a78;   /* spent this turn */
     int x0, y0, x1, y1;
     if (bu->classic && bu->a->pics && soa_pics_bounds(bu->a->pics, SOA_PIC_UNIT, u.icon, u.side, &x0, &y0, &x1, &y1)) {
-        fe_draw_pic(bu->a, SOA_PIC_UNIT, u.icon, u.side, ox + (CELL - (x1 - x0) * CK) / 2, oy + CELL - 8 - (y1 - y0) * CK, CK);
-        for (int i = 1; i < n && i < 4; i++) gfx_fill(g, ox + CELL - 8, oy + CELL - 12 - i * 6, 4, 4, 0xffffff);
+        /* DRAWUNIT (WINDOW 2AE6h): up to 8 of the stack, drawn last to first, unit k of m at
+           x + CINT(7 * (1 - k / (m + 1))), y - 16 + 16 * (an unassigned variable, so 0) - 1 */
+        int m = n < 8 ? n : 8;
+        for (int k = m; k >= 1; k--) {
+            soa_bunit_info v;
+            soa_battle_unit(bu->b, ids[k - 1], &v);
+            int a0, b0, a1, b1;     /* ICON places the picture by its own origin */
+            if (!soa_pics_bounds(bu->a->pics, SOA_PIC_UNIT, v.icon, v.side, &a0, &b0, &a1, &b1)) continue;
+            fe_draw_pic(bu->a, SOA_PIC_UNIT, v.icon, v.side, ox + (soa_cint(7.0 * (1.0 - (double)k / (m + 1))) + a0) * CK, oy + (b0 - 17) * CK, CK);
+        }
+        /* the port's own marks, kept under and around the figures (which stand 8 to 12
+           pixels either side of the cell's top edge) */
         int w = max > 0 ? 40 * hits / max : 0;
-        gfx_fill(g, ox + 12, oy + CELL - 6, 40, 3, 0x400000);
-        gfx_fill(g, ox + 12, oy + CELL - 6, w < 1 && hits > 0 ? 1 : w, 3, hits * 3 > max ? 0x50e050 : 0xe05030);
-        if (u.side == 3 && !moves) gfx_fill(g, ox + 4, oy + 4, 6, 6, 0x2a3a78);
-        if (sel) gfx_box(g, ox + 2, oy + 2, CELL - 4, CELL - 4, 0xffffff);
+        gfx_fill(g, ox + 12, oy + 13 * CK, 40, 3, 0x400000);
+        gfx_fill(g, ox + 12, oy + 13 * CK, w < 1 && hits > 0 ? 1 : w, 3, hits * 3 > max ? 0x50e050 : 0xe05030);
+        if (u.side == 3 && !moves) gfx_fill(g, ox + 2, oy - 8 * CK, 6, 6, 0x2a3a78);
+        if (sel) gfx_box(g, ox + 1, oy - 9 * CK, CELL - 2, 24 * CK, 0xffffff);
         return;
     }
     if (bu->a->pics && soa_pics_bounds(bu->a->pics, SOA_PIC_UNIT, u.icon, u.side, &x0, &y0, &x1, &y1)) {
@@ -319,6 +323,7 @@ static void draw_battle(app *a)
     fe_text(a, 220, 1, C_TEXT, "VP you %d  foe %d", you, foe);
     fe_text(a, 400, 1, C_TEXT, "War chest %.0f", in.gold[3]);
     if (bu->classic && bu->a->pics) {   /* HEXWAR's own map drawing (DRAWHEX), twice the size */
+        fe_window_follow(&bu->win, bu->cx, bu->cy, BM - 1, BM - 1);
         static int cells[4][BM][BM];
         static uint32_t win[320 * 176];
         for (int l = 0; l < 4; l++) for (int y = 0; y < BM; y++) for (int x = 0; x < BM; x++) cells[l][y][x] = soa_battle_cell(bu->b, l, x, y);
@@ -717,7 +722,7 @@ static int battle_menu(bui *bu)
                           bu->classic ? "Overview Map" : "Classic Map", "Back" };
     if (!bu->a->pics) opt[6] = "Back";
     int k = fe_choose_simple(bu->a, "BATTLE", opt, bu->a->pics ? 8 : 7, 0);
-    if (k == 6 && bu->a->pics) { bu->classic = !bu->classic; scroll_to_cursor(bu); return 0; }
+    if (k == 6 && bu->a->pics) { bu->classic = !bu->classic; bu->win.init = 0; scroll_to_cursor(bu); return 0; }
     switch (k) {
     case 0: return 1;
     case 1: if (!next_unit(bu)) set_status_battle(bu->a, "Everyone has moved."); return 0;

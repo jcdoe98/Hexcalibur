@@ -668,14 +668,27 @@ static void draw_panel(app *a)
 #define CK 2
 #define CELL (32 * CK)
 
-static void classic_scroll(const app *a, int *sx, int *sy)
+static int clampi(int lo, int hi, int v) { return v < lo ? lo : v > hi ? hi : v; }   /* FN 8Fh */
+
+void fe_window_follow(fe_window *w, int cx, int cy, int max_x, int max_y)
 {
-    *sx = a->cx - 4; *sy = a->cy - 2;
-    if (*sx > SOA_MAP_W - 10) *sx = SOA_MAP_W - 10;
-    if (*sy > SOA_MAP_H - 5) *sy = SOA_MAP_H - 5;
-    if (*sx < 0) *sx = 0;
-    if (*sy < 0) *sy = 0;
+    int dx = cx - w->lx, dy = cy - w->ly;
+    if (w->init && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1) {
+        /* MVCURS: one step, split into its up/down and left/right parts; each scrolls the
+           window by one cell when the cursor, before the step, is within a cell of that edge */
+        if (dy < 0 && w->sy > 0 && w->sy + 2 > w->ly) w->sy--;
+        if (dy > 0 && w->sy + 3 < w->ly && w->sy < max_y - 5) w->sy++;
+        if (dx < 0 && w->sx > 0 && w->sx + 2 > w->lx) w->sx--;
+        if (dx > 0 && w->sx + 8 <= w->lx && w->sx < max_x - 9) w->sx++;
+    } else if (!w->init || cy <= w->sy || cy >= w->sy + 5 || cx <= w->sx || cx >= w->sx + 9) {
+        /* POSWINDOW: put the cursor's column pair 4 from the left and its row 2 down */
+        w->sx = clampi(0, max_x - 9, (cx & ~1) - 4);
+        w->sy = clampi(0, max_y - 5, cy - 2);
+    }
+    w->lx = cx; w->ly = cy; w->init = 1;
 }
+
+static void classic_scroll(const app *a, int *sx, int *sy) { *sx = a->win.sx; *sy = a->win.sy; }
 
 static void classic_origin(const app *a, int x, int y, int *px, int *py)
 {
@@ -690,6 +703,7 @@ static void draw_world_classic(app *a)
     soa_state *s = a->s;
     gfx *g = &a->g;
     int sx, sy;
+    fe_window_follow(&a->win, a->cx, a->cy, SOA_MAP_W - 1, SOA_MAP_H - 1);
     classic_scroll(a, &sx, &sy);
     gfx_clip(g, 0, TOP_H, FE_W, BAR_Y - TOP_H);
     static uint32_t win[320 * 176];
@@ -1132,7 +1146,7 @@ static int game_menu(app *a)
     int sel = fe_choose_simple(a, "GAME", opt, no, 0);
     int k = sel < 0 ? G_BACK : act[sel];
     if (k == G_INFO) { information_menu(a); return 0; }
-    if (k == G_MAP) { a->classic = !a->classic; return 0; }
+    if (k == G_MAP) { a->classic = !a->classic; a->win.init = 0; return 0; }
     if (k == G_SOUND) { a->sound = !a->sound; return 0; }
     if (k == 0) { if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); }
     else if (k == 1) {

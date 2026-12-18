@@ -107,6 +107,13 @@ INV = {'jl': '>=', 'jnl': '<', 'jg': '<=', 'jng': '>', 'jz': '<>', 'jnz': '=',
 COND = {'jl': '<', 'jnl': '>=', 'jg': '>', 'jng': '<=', 'jz': '=', 'jnz': '<>',
         'ja': '>', 'jna': '<=', 'jc': '<', 'jnc': '>=', 'jb': '<', 'jnb': '>='}
 
+BYTES = {}
+def ab_n(a):
+    # the exponent byte follows the 3-byte call, after two NOP pads if present
+    q = a + 3
+    while BYTES.get(q) == 0x90: q += 1
+    return BYTES.get(q, 0)
+
 def main():
     args = sys.argv[1:]
     if '--hexwar' in args:
@@ -127,6 +134,9 @@ def main():
         else:
             m = re.match(r'([0-9A-F]+)\s+(.*)', rest)
             ins = m.group(2) if m else rest
+        hx = re.match(r'([0-9A-F]{2,})\s', rest + ' ')
+        if hx and not rest.startswith('RT'):
+            for i in range(0, len(hx.group(1)), 2): BYTES[a + i // 2] = int(hx.group(1)[i:i + 2], 16)
         lines.append((a, ins, cm.group(1) if cm else None))
     lo = int(args[1], 16) if len(args) > 1 else 0
     hi = int(args[2], 16) if len(args) > 2 else 1 << 20
@@ -341,7 +351,10 @@ def main():
                     emit(a, '%s = %s' % (mem(R.get('di', '?')), mem(R.get('si', '?'))))
                 elif rt == 'RT3F_6F':
                     FAC = mem(R.get('si', '?'))
-                elif rt in ('RT3F_A1', 'RT3F_A5', 'RT3F_9F', 'RT3F_A7', 'RT3F_A9', 'RT3F_AB'):
+                elif rt == 'RT3F_AB':
+                    # FAC = [si] * 2^n, n = the byte after the call (BRUN30 AC63h adds it to the exponent)
+                    FAC = '%s * %d' % (paren(mem(R.get('si', '?'))), 1 << ab_n(a))
+                elif rt in ('RT3F_A1', 'RT3F_A5', 'RT3F_9F', 'RT3F_A7', 'RT3F_A9'):
                     if rt == 'RT3F_A1': last = (FAC, mem(R.get('di', '?')))
                     elif rt == 'RT3F_A5':
                         n = re.search(r'tmp\[(\w+)\]', note).group(1); last = (TMP.get(n, 'tmp' + n), FAC)

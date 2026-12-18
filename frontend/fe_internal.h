@@ -31,6 +31,11 @@
 #define MSG_W   68          /* characters per dialog line */
 #define MSG_MAX 600
 
+/* The classic map window's scroll position, kept the way the WINDOW library keeps it:
+   MVCURS (0CCCh) scrolls one cell when a single step nears an edge, POSWINDOW (15A8h)
+   recentres when the cursor jumps out of the window. */
+typedef struct fe_window { int sx, sy, lx, ly, init; } fe_window;
+
 typedef struct app {
     void (*bg)(struct app *a);   /* screen behind dialogs, if not the world map */
     void *bg_ctx;
@@ -42,6 +47,7 @@ typedef struct app {
     soa_io io;
     int quit, in_game;
     int cx, cy, scroll;
+    fe_window win;              /* the classic map's scroll position */
     char status[96];
     /* text from the core, shown in the next dialog */
     char msg[MSG_MAX][MSG_W + 1];
@@ -80,6 +86,7 @@ int  fe_enter_text(app *a, const char *title, char *buf, int len);
 /* draw a picture with its top-left (after its own offsets) at x,y, k times the size;
    returns 0 if there is no such picture */
 int  fe_draw_pic(app *a, int file, int n, int scheme, int x, int y, int k);
+void fe_window_follow(fe_window *w, int cx, int cy, int max_x, int max_y);
 int  fe_draw_pic_colours(app *a, int file, int n, int ca, int cb, int x, int y, int k);
 /* the original's sounds (WINDOW CHIRP 0758h, ERRBEEP 07B2h; PLAY) */
 void fe_chirp(app *a);

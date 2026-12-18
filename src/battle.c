@@ -426,7 +426,7 @@ static void score(soa_battle *b)
         double own0 = imax(1, b->hits0[s] + b->hits0[al]);
         double en0 = imax(1, b->hits0[e1] + b->hits0[e3]);
         double ratio = (b->hits0[e1] + b->hits0[e3]) / own0;
-        double factor = ratio > 0.5 ? ratio : 1.0;
+        double factor = ratio > 0.5 ? ratio * 2 : 1.0;   /* RT 3F ABh 01: ratio * 2^1 */
         double ownf = (b->hitsnow[s] + b->hitsnow[al]) / own0;
         double enf = (b->hitsnow[e1] + b->hitsnow[e3]) / en0;
         double adv = ownf > enf ? (ownf - enf) * factor : 0;
@@ -1900,7 +1900,7 @@ static void retreat_side(soa_battle *b, int s)
         b->vp[s] = soa_cint(b->vp[s] * 0.5);
         b->vp[al] = soa_cint(b->vp[al] * 0.5);
         double ratio = (double)(b->hits0[s] + b->hits0[al]) / imax(1, b->hits0[e1] + b->hits0[e3]);
-        double factor = ratio > 0.5 ? ratio : 1.0;
+        double factor = ratio > 0.5 ? ratio * 2 : 1.0;   /* RT 3F ABh 01: ratio * 2^1 */
         double enf = (double)(b->hitsnow[e1] + b->hitsnow[e3]) / imax(1, b->hits0[e1] + b->hits0[e3]);
         double ownf = (double)(b->hitsnow[s] + b->hitsnow[al]) / imax(1, b->hits0[s] + b->hits0[al]);
         double adv = enf > ownf ? (enf - ownf) * factor : 0;
