@@ -241,10 +241,18 @@ static void draw_units(bui *bu, int x, int y)
     }
     uint32_t c = side_colour(u.side);
     if (u.side == 3 && !moves) c = 0x2a3a78;   /* spent this turn */
-    gfx_fill(g, ox + 3, oy + 2, 14, 10, 0x000000);
-    gfx_fill(g, ox + 4, oy + 3, 12, 8, c);
-    if (hero) gfx_fill(g, ox + 6, oy + 5, 3, 3, 0xffd860);
-    for (int i = 1; i < n && i < 4; i++) gfx_fill(g, ox + 15 - i * 3, oy + 4, 2, 2, 0xffffff);
+    int x0, y0, x1, y1;
+    if (bu->a->pics && soa_pics_bounds(bu->a->pics, SOA_PIC_UNIT, u.icon, u.side, &x0, &y0, &x1, &y1)) {
+        /* the top unit's own picture, in its side's colour scheme (as COPYDRAW does) */
+        fe_draw_pic(bu->a, SOA_PIC_UNIT, u.icon, u.side, ox + (HEX_W - (x1 - x0)) / 2, oy + HEX_H - 3 - (y1 - y0), 1);
+        if (u.side == 3 && !moves) gfx_fill(g, ox + 2, oy + 1, 3, 3, 0x2a3a78);
+        for (int i = 1; i < n && i < 4; i++) gfx_fill(g, ox + 17, oy + 13 - i * 3, 2, 2, 0xffffff);
+    } else {
+        gfx_fill(g, ox + 3, oy + 2, 14, 10, 0x000000);
+        gfx_fill(g, ox + 4, oy + 3, 12, 8, c);
+        if (hero) gfx_fill(g, ox + 6, oy + 5, 3, 3, 0xffd860);
+        for (int i = 1; i < n && i < 4; i++) gfx_fill(g, ox + 15 - i * 3, oy + 4, 2, 2, 0xffffff);
+    }
     int w = max > 0 ? 14 * hits / max : 0;
     gfx_fill(g, ox + 3, oy + 12, 14, 2, 0x400000);
     gfx_fill(g, ox + 3, oy + 12, w < 1 && hits > 0 ? 1 : w, 2, hits * 3 > max ? 0x50e050 : 0xe05030);

@@ -14,6 +14,7 @@
 #define SOA_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -211,7 +212,27 @@ typedef struct soa_io {
     /* a battle is ready (script opcode 25/26). Return 0 to let the core fight it
        with the computer moving every side, or fill *res yourself and return 1. */
     int  (*battle)(void *user, soa_state *s, const soa_data *d, soa_battle_result *res);
+    /* draw a picture at pixel x,y of the 320 x 200 screen (script opcodes 7 and 8):
+       unit = 0: picture n of the file last named by picture() (FEATURE at first);
+       unit = 1: a unit picture, n = its ICON word, in colour scheme 0-3 */
+    void (*icon)(void *user, int unit, int n, int x, int y, int scheme);
 } soa_io;
+
+/* The picture files (*.BIN, docs/IMAGES.md), drawn in the EGA colours */
+enum { SOA_PIC_CITY, SOA_PIC_FEATURE, SOA_PIC_LOGO, SOA_PIC_MAGIC, SOA_PIC_UNIT, SOA_PIC_FILES };
+typedef struct soa_pics soa_pics;
+typedef struct soa_canvas { uint32_t *px; int w, h; } soa_canvas;   /* 0xAARRGGBB; drawn pixels get alpha FF */
+soa_pics *soa_pics_load(const char *game_dir);           /* NULL if none of the files is there */
+void soa_pics_free(soa_pics *p);
+int  soa_pics_file(const char *name);                    /* "magic" -> SOA_PIC_MAGIC, -1 unknown */
+int  soa_pics_count(const soa_pics *p, int file);
+/* file UNIT: n is the ICON word (TYPES field 19) and scheme 0-3 the colours;
+   otherwise n is the picture number (1-based) in its own colours */
+void soa_pics_draw(const soa_pics *p, int file, int n, int scheme, soa_canvas *c, int x, int y);
+void soa_pics_draw_colours(const soa_pics *p, int file, int n, int colour_a, int colour_b, soa_canvas *c, int x, int y);
+int  soa_pics_bounds(const soa_pics *p, int file, int n, int scheme, int *x0, int *y0, int *x1, int *y1);
+/* the title screen: LOGO picture, x, y per piece (SWORD DATA 23368); returns the count */
+int  soa_title_layout(const soa_data *d, int out[][3], int max);
 
 /* Original game data loaded from the player's files */
 
@@ -339,6 +360,7 @@ typedef struct soa_bunit_info {
     int type, side, x, y, alive;
     int hits, max_hits, men, moves, max_moves, stamina, morale, ammo, status;  /* status 1 entrenched, 2 shaken, 4 fresh */
     int cls, level, spells, can_cast, can_fire, range_short, range_medium, range_long;
+    int icon;                 /* TYPES field 19: the UNIT.BIN picture word */
     const char *name;
 } soa_bunit_info;
 soa_battle *soa_battle_begin(soa_state *s, const soa_data *d, const soa_io *io, int human_side);

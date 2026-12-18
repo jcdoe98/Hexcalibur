@@ -99,21 +99,76 @@ void fe_draw_bg(app *a)
     else draw_title_bg(a);
 }
 
+/* ---- pictures ---- */
+static int draw_pic(app *a, int file, int n, int scheme, int ca, int cb, int x, int y, int k)
+{
+    int x0, y0, x1, y1;
+    if (!a->pics || !soa_pics_bounds(a->pics, file, n, scheme, &x0, &y0, &x1, &y1)) return 0;
+    int w = x1 - x0, h = y1 - y0;
+    uint32_t *buf = calloc((size_t)(w * h), sizeof *buf);
+    if (!buf) return 0;
+    soa_canvas c = { buf, w, h };
+    if (ca >= 0) soa_pics_draw_colours(a->pics, file, n, ca, cb, &c, -x0, -y0);
+    else soa_pics_draw(a->pics, file, n, scheme, &c, -x0, -y0);
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++)
+            if (buf[j * w + i] >> 24) gfx_fill(&a->g, x + i * k, y + j * k, k, k, buf[j * w + i] & 0xffffff);
+    free(buf);
+    return 1;
+}
+
+int fe_draw_pic(app *a, int file, int n, int scheme, int x, int y, int k) { return draw_pic(a, file, n, scheme, -1, 0, x, y, k); }
+int fe_draw_pic_colours(app *a, int file, int n, int ca, int cb, int x, int y, int k) { return draw_pic(a, file, n, 0, ca, cb, x, y, k); }
+
+/* The scripts' pictures (opcodes 7, 8) are placed on the original 320 x 200 screen;
+   the next dialog shows the part they cover, at twice the size if it fits. */
+static void scene_box(const app *a, int *bx)
+{
+    bx[0] = bx[1] = 1 << 20; bx[2] = bx[3] = -(1 << 20);
+    for (int i = 0; i < a->nscene; i++) {
+        int x0, y0, x1, y1;
+        if (!soa_pics_bounds(a->pics, a->scene[i].file, a->scene[i].n, a->scene[i].scheme, &x0, &y0, &x1, &y1)) continue;
+        if (a->scene[i].x + x0 < bx[0]) bx[0] = a->scene[i].x + x0;
+        if (a->scene[i].y + y0 < bx[1]) bx[1] = a->scene[i].y + y0;
+        if (a->scene[i].x + x1 > bx[2]) bx[2] = a->scene[i].x + x1;
+        if (a->scene[i].y + y1 > bx[3]) bx[3] = a->scene[i].y + y1;
+    }
+}
+
+static void draw_scene(app *a, const int *bx, int x, int y, int k)
+{
+    for (int i = 0; i < a->nscene; i++) {
+        int x0, y0, x1, y1;
+        if (!soa_pics_bounds(a->pics, a->scene[i].file, a->scene[i].n, a->scene[i].scheme, &x0, &y0, &x1, &y1)) continue;
+        fe_draw_pic(a, a->scene[i].file, a->scene[i].n, a->scene[i].scheme,
+                    x + (a->scene[i].x + x0 - bx[0]) * k, y + (a->scene[i].y + y0 - bx[1]) * k, k);
+    }
+}
+
 /* ---- dialogs ---- */
 
 /* Scrolling text. Returns when the player presses OK or Back. */
 void fe_popup(app *a, const char *title, char lines[][MSG_W + 1], int n)
 {
-    if (n <= 0) return;
-    const int vis = 14;
+    if (n <= 0) { a->nscene = 0; return; }
+    int bx[4], band = 0, zoom = 2;
+    if (a->nscene && a->pics) {
+        scene_box(a, bx);
+        if (bx[2] > bx[0]) {
+            if ((bx[2] - bx[0]) * 2 > MSG_W * GFX_CW || (bx[3] - bx[1]) * 2 > 150) zoom = 1;
+            band = (bx[3] - bx[1]) * zoom + 10;
+        }
+    }
+    const int vis = band ? 14 - (band + GFX_CH - 1) / GFX_CH : 14;
     int top = 0;
     while (!a->quit) {
         fe_draw_bg(a);
         int rows = n < vis ? n : vis;
-        int w = (MSG_W + 4) * GFX_CW, h = rows * GFX_CH + 40;
+        int w = (MSG_W + 4) * GFX_CW, h = rows * GFX_CH + 40 + band;
         int x = (FE_W - w) / 2, y = (FE_H - h) / 2;
         fe_panel(a, x, y, w, h, title);
-        for (int i = 0; i < rows; i++) gfx_text(&a->g, x + 16, y + 14 + i * GFX_CH, lines[top + i], C_TEXT);
+        if (band) draw_scene(a, bx, x + (w - (bx[2] - bx[0]) * zoom) / 2, y + 12, zoom);
+        for (int i = 0; i < rows; i++) gfx_text(&a->g, x + 16, y + 14 + band + i * GFX_CH, lines[top + i], C_TEXT);
         const char *hint = top + vis < n ? "v more" : "OK";
         gfx_text(&a->g, x + w - 16 - (int)strlen(hint) * GFX_CW, y + h - 20, hint, C_DIM);
         fe_present(a);
@@ -123,6 +178,7 @@ void fe_popup(app *a, const char *title, char lines[][MSG_W + 1], int n)
         else if (k == FE_OK && top + vis < n) top = top + vis < n - vis ? top + vis : n - vis;
         else if (k == FE_OK || k == FE_BACK) break;
     }
+    a->nscene = 0;
 }
 
 void fe_show_queue(app *a, const char *title)
@@ -164,6 +220,7 @@ int fe_choose(app *a, const char *title, char head[][MSG_W + 1], int nh,
         int rows = n < vis_opt ? n : vis_opt;
         int w = wch * GFX_CW + 16, h = (hshow + rows) * GFX_CH + (hshow ? 8 : 0) + 28;
         int x = (FE_W - w) / 2, y = (FE_H - h) / 2;
+        if (!a->in_game && !a->bg && a->pics && y + h < FE_H - 8) y = FE_H - h - 6;   /* under the title */
         fe_panel(a, x, y, w, h, title);
         int yy = y + 14;
         for (int i = 0; i < hshow; i++, yy += GFX_CH) gfx_text(&a->g, x + 12, yy, head[htop + i], C_TEXT);
@@ -280,7 +337,22 @@ int fe_enter_text(app *a, const char *title, char *buf, int len)
 /* ---- core callbacks ---- */
 static void on_text(void *u, const char *line) { fe_queue_line((app *)u, line); }
 static void on_chronicle(void *u, const char *line) { fe_queue_line((app *)u, line); }
-static void on_picture(void *u, const char *name) { (void)u; (void)name; }
+static void on_picture(void *u, const char *name)    /* opcode 6: the file opcode 7 uses */
+{
+    app *a = u;
+    int f = soa_pics_file(name);
+    if (f >= 0) a->pic_file = f;
+}
+
+static void on_icon(void *u, int unit, int n, int x, int y, int scheme)
+{
+    app *a = u;
+    if (a->nscene >= (int)(sizeof a->scene / sizeof a->scene[0])) return;
+    a->scene[a->nscene].file = unit ? SOA_PIC_UNIT : a->pic_file;
+    a->scene[a->nscene].n = n; a->scene[a->nscene].scheme = scheme;
+    a->scene[a->nscene].x = x; a->scene[a->nscene].y = y;
+    a->nscene++;
+}
 static void on_debug(void *u, const char *msg) { (void)u; (void)msg; }
 
 static int on_menu(void *u, int count, const char *const *labels)
@@ -438,7 +510,15 @@ static void draw_hex_icons(app *a, int x, int y)
     soa_world_hex(a->s, x, y, &h);
     int ox, oy;
     hex_origin(a, x, y, &ox, &oy);
-    if (h.explored && h.city >= 0 && a->s->v10[ROW_10][h.city] == x * 100 + y) {
+    int px0, py0, px1, py1;
+    if (h.explored && h.city >= 0 && a->s->v10[ROW_10][h.city] == x * 100 + y && a->pics &&
+        soa_pics_bounds(a->pics, SOA_PIC_FEATURE, h.city + 1, 0, &px0, &py0, &px1, &py1)) {
+        /* the city's own FEATURE picture, coloured by who holds it (ARAGON 0464h):
+           yours cyan, vassal light blue, ally green, enemy red */
+        int st = a->s->v10[ROW_STATUS][h.city];
+        int ca = st >= 300 ? 4 : st >= 200 ? 2 : st >= 100 ? 9 : 3;
+        fe_draw_pic_colours(a, SOA_PIC_FEATURE, h.city + 1, ca, 0, ox + (HEX_W - (px1 - px0)) / 2, oy + HEX_H - (py1 - py0), 1);
+    } else if (h.explored && h.city >= 0 && a->s->v10[ROW_10][h.city] == x * 100 + y) {
         uint32_t c = city_colour(h.kind);
         gfx_fill(&a->g, ox + 4, oy + 5, 12, 8, 0x202020);
         gfx_fill(&a->g, ox + 5, oy + 6, 10, 6, c);
@@ -447,7 +527,12 @@ static void draw_hex_icons(app *a, int x, int y)
         gfx_fill(&a->g, ox + 13, oy + 3, 2, 3, c);
         gfx_fill(&a->g, ox + 9, oy + 9, 2, 3, 0x202020);
     }
-    if (h.army >= 0) {
+    if (h.army >= 0 && a->pics && a->s->f.army[h.army].count > 0 &&
+        soa_pics_bounds(a->pics, SOA_PIC_UNIT, a->s->f.types[a->s->f.army[h.army].unit[0]][19], 3, &px0, &py0, &px1, &py1)) {
+        /* the leader's own picture, in your colours (scheme 3) */
+        fe_draw_pic(a, SOA_PIC_UNIT, a->s->f.types[a->s->f.army[h.army].unit[0]][19], 3,
+                    ox + (HEX_W - (px1 - px0)) / 2, oy + HEX_H - 2 - (py1 - py0), 1);
+    } else if (h.army >= 0) {
         const soa_army *ar = &a->s->f.army[h.army];
         int ruler = ar->count > 0 && ar->unit[0] == 1;
         gfx_fill(&a->g, ox + 6, oy + 2, 1, 12, 0xf0f0f0);
@@ -1006,6 +1091,11 @@ static void draw_title_bg(app *a)
         uint32_t c = (uint32_t)(0x10 + y / 12) << 16 | (uint32_t)(0x10 + y / 16) << 8 | (uint32_t)(0x28 + y / 10);
         gfx_fill(g, 0, y, FE_W, 1, c);
     }
+    int lay[16][3], n = a->pics ? soa_title_layout(a->d, lay, 16) : 0;
+    if (n > 0) {   /* the original title, from LOGO.BIN, at twice the size */
+        for (int i = 0; i < n; i++) fe_draw_pic(a, SOA_PIC_LOGO, lay[i][0], 0, lay[i][1] * 2, lay[i][2] * 2 + 2, 2);
+        return;
+    }
     /* a sword */
     gfx_fill(g, 318, 60, 4, 70, 0xd0d8e0);
     gfx_fill(g, 304, 128, 32, 4, C_HI);
@@ -1051,9 +1141,11 @@ int fe_run(const fe_platform *p)
     a->io.user = a;
     a->io.text = on_text; a->io.chronicle = on_chronicle; a->io.menu = on_menu;
     a->io.picture = on_picture; a->io.debug = on_debug; a->io.report = on_report;
-    a->io.battle = on_battle;
+    a->io.battle = on_battle; a->io.icon = on_icon;
 
     char err[256];
+    a->pics = soa_pics_load(p->game_dir);       /* optional: shapes are drawn without them */
+    a->pic_file = SOA_PIC_FEATURE;
     a->d = soa_data_load(p->game_dir, err, sizeof err);
     if (!a->d) {
         fe_message(a, "CAN'T START", "The game files weren't found in %s.\n%s\n\n"
@@ -1078,5 +1170,6 @@ int fe_run(const fe_platform *p)
         }
     }
     soa_data_free(a->d);
+    soa_pics_free(a->pics);
     return 0;
 }

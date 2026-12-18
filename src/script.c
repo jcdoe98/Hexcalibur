@@ -370,8 +370,9 @@ int soa_run_script(soa_state *s, const soa_data *d, const soa_io *io, const char
             if (io && io->picture) io->picture(io->user, name);
             break;
         }
-        case 7: case 8:                            /* draw an icon (front end) */
-            soa_debugf(io, "%s:%d icon %d at %d,%d (not drawn)", file, at, arg, ka, pa);
+        case 7: case 8:                            /* draw an icon (9615h-966Ah) */
+            if (io && io->icon)                    /* x, y are the raw A fields; op 8's colour is B */
+                io->icon(io->user, op == 8, arg, ka, pa, op == 8 ? soa_cint(eval_kind(&m, kb, pb)) : 0);
             break;
         case 10: case 11: case 12:                 /* B := A, B += A, B += A% */
             assign(&m, op, ka, pa, kb, pb);

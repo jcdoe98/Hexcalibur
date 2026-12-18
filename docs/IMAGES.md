@@ -93,3 +93,20 @@ mounted or barded (not used for drawing).
 
 The four EGA schemes make the sides' colours: scheme 0 red, 1 green and blue, 2 magenta,
 3 cyan with yellow shields and white weapons.
+
+## In the port
+`src/pics.c` loads the five files from your game folder and draws a picture into an RGBA
+canvas (`soa_pics_*` in `include/soa.h`); nothing is drawn if the files aren't there. The
+front end uses them for:
+- the title, laid out from SWORD's DATA line 23368 (picture, x, y), at twice the size;
+- the scripts' scenes (opcode 6 names the file, 7 draws one of its pictures, 8 a unit
+  picture in a colour scheme), shown at the top of the next dialog, e.g. the orc band
+  of the opening invasion and the magic items in AFTER;
+- each city's FEATURE picture on the world map (picture city + 1), coloured by who
+  holds it as ARAGON does at 0464h: yours cyan (3), vassal light blue (9), ally green
+  (2), enemy red (4), colour B black;
+- the leader's unit picture for each of your armies (scheme 3), and the top unit of
+  every battle stack in its side's scheme.
+Not used yet: FEATURE's terrain pieces (mountains, trees, towns, coast), which the
+WINDOW library places from the map cells by a rule not traced, and CITY.BIN's big city
+drawings (the scripts draw them when they load "city").

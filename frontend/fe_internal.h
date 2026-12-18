@@ -46,6 +46,11 @@ typedef struct app {
     /* text from the core, shown in the next dialog */
     char msg[MSG_MAX][MSG_W + 1];
     int nmsg;
+    /* pictures: the .BIN files, and what the scripts drew for the next dialog */
+    soa_pics *pics;
+    int pic_file;                       /* the file opcode 7 draws from */
+    struct { int file, n, x, y, scheme; } scene[24];
+    int nscene;
     /* move mode */
     int moving, mover_leader;
     int path[SOA_MAP_W * SOA_MAP_H], pathn, path_cost;
@@ -70,6 +75,10 @@ typedef void (*fe_number_info)(app *a, int v, char *out, size_t len);
 int  fe_ask_number(app *a, const char *title, const char *label, int lo, int hi, int step, int big, int v, fe_number_info info);
 
 int  fe_enter_text(app *a, const char *title, char *buf, int len);
+/* draw a picture with its top-left (after its own offsets) at x,y, k times the size;
+   returns 0 if there is no such picture */
+int  fe_draw_pic(app *a, int file, int n, int scheme, int x, int y, int k);
+int  fe_draw_pic_colours(app *a, int file, int n, int ca, int cb, int x, int y, int k);
 
 /* units_ui.c: the army screen and unit menu (ARAGON 2F82h) */
 void fe_army_screen(app *a, int army);

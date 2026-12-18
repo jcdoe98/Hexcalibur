@@ -528,7 +528,7 @@ int main(int argc, char **argv)
     }
     if (load_hr && soa_load_hr(&s, d, load_hr, err, sizeof err)) { fprintf(stderr, "error: %s\n", err); return 1; }
 
-    soa_io io = { NULL, on_text, on_chronicle, on_menu, on_picture, on_debug, on_report, NULL };
+    soa_io io = { NULL, on_text, on_chronicle, on_menu, on_picture, on_debug, on_report, NULL, NULL };
     if (play_battles) { io.battle = text_battle; io.user = &io; }
 
     printf("%s %d. %s rules from %s. Gold: %.0f\n", soa_month_name(s.month), s.year + SOA_YEAR_BASE,

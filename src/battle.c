@@ -1949,6 +1949,7 @@ int soa_battle_unit(const soa_battle *b, int i, soa_bunit_info *o)
     const bunit *u = &b->u[i];
     memset(o, 0, sizeof *o);
     o->type = u->type; o->side = u->side; o->x = u->x; o->y = u->y; o->alive = u->alive && u->placed;
+    o->icon = stat(b, u, 19);
     o->hits = u->hits; o->max_hits = stat(b, u, 1); o->men = figures(b, u);
     o->moves = u->moves; o->max_moves = stat(b, u, 5);
     o->stamina = u->stamina; o->morale = u->morale; o->ammo = u->ammo; o->status = u->status;
