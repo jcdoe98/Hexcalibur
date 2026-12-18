@@ -49,6 +49,7 @@ struct soa_battle {
     int asked;                   /* 8940h: times the computer offered to quit */
     int contact;                 /* 89F2h: attack strength from moves left, 0 = any */
     int last_fire_hits;          /* 8B38h */
+    unsigned char hidden[BM][BM];/* HEX() < 0: no one hostile to the stack there sees it */
     int face;                    /* 89F6h: the hexside walls are judged from; set by the
                                     last step taken (back toward where it came from) and by
                                     ThreatEstimate, so missile fire sees a stale value */
@@ -564,6 +565,76 @@ static void hex_units(const soa_battle *b, int x, int y, int side, group *g, int
     }
 }
 
+/* ---------------- spotting (BFF8h, B9BFh, C2B9h) ---------------- */
+
+/* How far off a stack on (x,y) can be seen, in thirds of a hex: open ground and hill
+   tops (type 5, or below 2) add 3, other ground takes off its grade; growth, buildings
+   and forts on top take off more (BFF8h; SpotAround starts from 3 r instead). */
+static int sight_at(const soa_battle *b, int x, int y, int vis)
+{
+    int t, a, bb;
+    cell_split(b->map[0][y][x], &t, &a, &bb);
+    if (t == 5 || t < 2) vis += 3; else vis -= a;
+    for (int l = 1; l < 4; l++) {
+        if (b->map[l][y][x] <= 0) continue;
+        cell_split(b->map[l][y][x], &t, &a, &bb);
+        if (t < 3) vis -= a + t;
+        if (t < 9 && t > 5) vis = vis - a - t * 2 + 8;
+    }
+    return vis;
+}
+
+/* Spotting (BFF8h): is the stack on (x,y) seen by any stack not allied to it? Next
+   door always counts as close enough; the view must clear the height check. */
+static void spotting(soa_battle *b, int x, int y)
+{
+    int s = hex_side(b, x, y);
+    if (s < 0) { b->hidden[y][x] = 0; return; }
+    int vis = sight_at(b, x, y, b->vis);
+    int r = imax(0, (int)floor(vis / 3.0)), myh = elevation(b, x, y);
+    for (int sx = imax(0, x - r - 1); sx <= imin(BM - 1, r + x + 1); sx++)
+        for (int sy = imax(0, y - r - 1); sy <= imin(BM - 1, r + y + 1); sy++) {
+            int w = hex_side(b, sx, sy);
+            if (w < 0 || ally(s, w)) continue;
+            int d = soa_hex_distance(sx, sy, x, y);
+            if (d * 3 > vis && d > 1) continue;
+            if (!height_blocked(b, x, y, myh, sx, sy, elevation(b, sx, sy))) { b->hidden[y][x] = 0; return; }
+        }
+    b->hidden[y][x] = 1;
+}
+
+static void spot_all(soa_battle *b)                     /* Recovery's pass (2ACFh) */
+{
+    for (int y = 0; y < BM; y++)
+        for (int x = 0; x < BM; x++) spotting(b, x, y);
+}
+
+/* SpotAround (B9BFh): a group that has just stepped onto (cx,cy) looks r hexes about
+   it; a hidden stack not allied to it shows if it is close enough for its ground and
+   in sight. r = INT(1 + visibility / 3). */
+static void spot_around(soa_battle *b, int side, int cx, int cy)
+{
+    int r = imax(0, (int)floor(1 + b->vis / 3.0)), from = elevation(b, cx, cy);
+    for (int sx = imax(0, cx - r - 1); sx <= imin(BM - 1, r + cx + 1); sx++)
+        for (int sy = imax(0, cy - r - 1); sy <= imin(BM - 1, r + cy + 1); sy++) {
+            if (!b->hidden[sy][sx]) continue;
+            int w = hex_side(b, sx, sy);
+            if (w < 0 || ally(w, side)) continue;
+            int vis = sight_at(b, sx, sy, 3 * r);
+            if (soa_hex_distance(sx, sy, cx, cy) * 3 > vis) continue;
+            if (!height_blocked(b, sx, sy, elevation(b, sx, sy), cx, cy, from)) b->hidden[sy][sx] = 0;
+        }
+}
+
+static void show_stack(soa_battle *b, int x, int y) { b->hidden[y][x] = 0; }   /* C2B9h */
+
+int soa_battle_hex_hidden(const soa_battle *b, int x, int y)
+{
+    if (!b || x < 0 || y < 0 || x >= BM || y >= BM || !b->hidden[y][x]) return 0;
+    int s = hex_side(b, x, y);
+    return s >= 0 && !ally(s, b->human >= 0 ? b->human : 3);
+}
+
 /* ---------------- missile fire (5D5Bh-6544h) ---------------- */
 
 static int can_fire(const soa_battle *b, const bunit *u)
@@ -634,12 +705,15 @@ static int fire(soa_battle *b, group *g, int tx, int ty)
     if (dealt > 0) say(b, "Total %d Hits to %s Units.", dealt, b->s->bset.name[tgt.side]);
     else say(b, "%s is unharmed.", b->s->bset.name[tgt.side]);
     b->last_fire_hits = dealt;
+    if (dealt > 0) show_stack(b, tx, ty);                    /* 644Eh: they are found */
     return 1;
 }
 
 /* ---------------- hand to hand (9AA0h-B038h) ---------------- */
 
-static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced)
+static int fell_x, fell_y;   /* where the defenders fell back to, -1 none */
+
+static void melee_fight(soa_battle *b, group *att, int tx, int ty, int dir, int forced)
 {
     group def;
     hex_units(b, tx, ty, att->side, &def, 0);
@@ -761,12 +835,25 @@ static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced
             if (u->status & 1) u->status &= ~3;           /* dug-in units lose it */
         }
         for (int i = 0; i < att->n; i++) if (b->u[att->idx[i]].alive) { b->u[att->idx[i]].x = tx; b->u[att->idx[i]].y = ty; }
+        fell_x = nx; fell_y = ny;
         return;
     }
     for (int i = 0; i < att->n; i++) {                    /* AB9Dh: back out, 2 moves lost */
         bunit *u = &b->u[att->idx[i]];
         if (u->alive) u->moves = imax(0, u->moves - 2);
     }
+}
+
+/* The fight is in the open (5A0Bh: both stacks shown). Afterwards the hexes are
+   spotted again (AC43h); a fall-back leaves both stacks shown (AFC4h). */
+static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced)
+{
+    int ax = att->x, ay = att->y;
+    show_stack(b, tx, ty); show_stack(b, ax, ay);
+    fell_x = -1;
+    melee_fight(b, att, tx, ty, dir, forced);
+    if (fell_x >= 0) { show_stack(b, fell_x, fell_y); show_stack(b, tx, ty); spotting(b, ax, ay); }
+    else { spotting(b, tx, ty); spotting(b, ax, ay); }
 }
 
 /* ---------------- Supply and Entrench (B213h, 4C14h) ---------------- */
@@ -1154,6 +1241,8 @@ static int soa_battle_cast(soa_battle *b, int caster, int n, int tx, int ty)
                         if (u->status & 1) u->status &= ~3;
                     }
                 }
+                spotting(b, ox, oy); spotting(b, tx, ty);
+                spot_around(b, side, tx, ty);              /* they look around */
                 say(b, "Units Teleported.");
             }
         } else ok = 0;
@@ -1246,9 +1335,10 @@ static int find_target(soa_battle *b, const group *g, int cautious, int *tx, int
             int hs = hex_side(b, x, y);
             if (hs < 0) hs = 0;
             if (ally(hs, g->side)) continue;
-            double S = 0;
-            for (int i = 0; i < b->nu; i++)
-                if (b->u[i].alive && b->u[i].placed && b->u[i].x == x && b->u[i].y == y) S += b->u[i].hits;
+            double S = 0;                                   /* a hidden stack counts 0 (37B6h): */
+            if (!b->hidden[y][x])                           /* a bold group may go for it */
+                for (int i = 0; i < b->nu; i++)
+                    if (b->u[i].alive && b->u[i].placed && b->u[i].x == x && b->u[i].y == y) S += b->u[i].hits;
             double r1 = rnd(b), r2 = rnd(b), r3 = rnd(b);      /* all three are drawn */
             double E = S * (0.75 + r3 * 0.5);
             int better = cautious ? E < bestS : E > bestS;
@@ -1362,7 +1452,10 @@ static void ai_move(soa_battle *b, group *g, int G, int mor, int force, int tx, 
             return;
         }
         for (int i = 0; i < g->n; i++) { bunit *u = &b->u[g->idx[i]]; u->x = nx; u->y = ny; }
+        int ox = g->x, oy = g->y;
         g->x = nx; g->y = ny; b->face = opposite(dir);
+        spot_around(b, s, nx, ny);                                         /* 5711h */
+        spotting(b, ox, oy); spotting(b, nx, ny);                          /* MoveStack */
         for (int i = 1; i <= 6; i++) blocked[i] = 0;                       /* 575Eh */
         nblocked = 0;
         if (early) { blocked[opposite(dir % 6 + 1)] = 1; blocked[opposite(dir == 1 ? 6 : dir - 1)] = 1; }
@@ -1689,6 +1782,7 @@ int soa_battle_advance(soa_battle *b)
         if (!bs->name[b->side][0]) continue;
         b->opened[b->side] = 0;
         deploy_side(b, b->side);
+        spot_all(b);                                   /* Recovery's spotting (2ACFh) */
         score(b);
         if (b->side == b->human) return 1;
         computer_quit_check(b);
@@ -1923,7 +2017,10 @@ int soa_battle_move(soa_battle *b, const int *units, int n, const int *dirs, int
         if (hs >= 0 && !ally(hs, g.side)) { if (!steps) return SOA_BERR_ENEMY; break; }
         if (hs >= 0 && stack_points(b, nx, ny) + sp > STACK_LIMIT) { if (!steps) return SOA_BERR_STACK; break; }
         for (int i = 0; i < g.n; i++) { bunit *u = &b->u[g.idx[i]]; u->x = nx; u->y = ny; }
+        int ox = g.x, oy = g.y;
         g.x = nx; g.y = ny; b->face = opposite(dirs[s]);
+        spot_around(b, g.side, nx, ny);
+        spotting(b, ox, oy); spotting(b, nx, ny);
         spent += c; steps++;
     }
     move_costs(b, &g, spent, budget, force);

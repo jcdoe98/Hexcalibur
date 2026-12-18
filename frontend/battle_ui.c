@@ -117,7 +117,7 @@ static int units_here(const bui *bu, int x, int y, int *out, int max, int mine_o
         soa_bunit_info u;
         soa_battle_unit(bu->b, ids[i], &u);
         if (mine_only && u.side != 3) continue;
-        if (!is_ally(u.side, 3) && !visible(bu, x, y)) continue;
+        if (!is_ally(u.side, 3) && soa_battle_hex_hidden(bu->b, x, y)) continue;   /* unspotted */
         out[m++] = ids[i];
     }
     return m;

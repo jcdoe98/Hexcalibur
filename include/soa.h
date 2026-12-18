@@ -352,6 +352,7 @@ void soa_battle_free(soa_battle *b);
 void soa_battle_get_info(const soa_battle *b, soa_battle_info *info);
 int  soa_battle_unit(const soa_battle *b, int unit, soa_bunit_info *out);
 int  soa_battle_units_at(const soa_battle *b, int x, int y, int *out, int max);
+int  soa_battle_hex_hidden(const soa_battle *b, int x, int y);   /* a stack hostile to you, unseen */
 int  soa_battle_cell(const soa_battle *b, int layer, int x, int y);   /* type*256 + b*16 + a */
 int  soa_battle_elevation(const soa_battle *b, int x, int y);
 const char *soa_terrain_name(int layer, int type);

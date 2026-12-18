@@ -688,7 +688,13 @@ static void draw_city(app *a, int c)
         fe_text(a, tx, yy, s->t[5][sec][c] > 0 ? C_GOOD : C_TEXT, "%-8s %5s %5d %3d %4d %5d", soa_sector_name(sec), prod,
              s->t[0][sec][c], s->t[2][sec][c], cost, s->t[5][sec][c]);
     }
-    fe_text(a, tx, y + 160, C_DIM, "Green: being developed this month");
+    fe_text(a, tx, y + 146, C_DIM, "Green: being developed this month");
+    /* 0FFDh / 109Ah: the two boxes under every status screen */
+    fe_text(a, tx, y + 166, C_HI, "WEATHER DATA");
+    fe_text(a, tx, y + 182, C_TEXT, "Movement: %+d   Attrition: %d%%", s->g16_19[0], s->g16_19[1]);
+    fe_text(a, tx, y + 198, C_HI, "PLAYER DATA   TOTAL THIS MONTH");
+    fe_text(a, tx, y + 214, C_TEXT, "Wealth %.0f  Income %.0f GP", s->gold, s->income_total);
+    fe_text(a, x + 16, y + 214, C_TEXT, "Score %d (500)  Maint %.0f GP", s->g7a50, s->expenses);
 }
 
 static int city_choose(app *a, int c, int sel)
@@ -886,11 +892,55 @@ static void hex_orders(app *a)
     }
 }
 
+/* InformationMenu (ARAGON 11B0h): "Cities" or "Deeds" */
+static void city_summary(app *a)                    /* 1300h */
+{
+    soa_state *s = a->s;
+    a->nmsg = 0;
+    fe_queue_line(a, "City     Popul Incom Tax Store Trade Rec");
+    for (int c = 0; c < SOA_CITIES; c++) {
+        int st = s->v10[ROW_STATUS][c];
+        if (st >= 300) continue;                       /* cities you know about */
+        char nm[9];
+        snprintf(nm, sizeof nm, "%-8.8s", s->city_name[c]);
+        if (st >= 200) fe_queue_f(a, "%s   Ally", nm);
+        else if (st >= 100) fe_queue_f(a, "%s Vassal%5.0f", nm, s->income[c]);
+        else fe_queue_f(a, "%s%6.0f%6.0f%4d%6d%6d%4d", nm, s->population[c], s->income[c],
+                        s->v10[4][c], s->v10[5][c], s->v10[6][c], s->v10[7][c]);
+    }
+    fe_show_queue(a, "C I T Y   S U M M A R Y");
+}
+
+static void chronicle(app *a)                       /* 1217h: one line per | */
+{
+    const char *p = a->s->chronicle;
+    a->nmsg = 0;
+    if (!*p) { fe_message(a, "Chronicle of Deeds", "Nothing has been written yet."); return; }
+    while (*p) {
+        const char *bar = strchr(p, '|');
+        size_t n = bar ? (size_t)(bar - p) : strlen(p);
+        fe_queue_f(a, "%.*s", (int)n, p);
+        p += n;
+        if (*p) p++;
+    }
+    fe_show_queue(a, "Chronicle of Deeds");
+}
+
+static void information_menu(app *a)
+{
+    static const char *const opt[] = { "Cities", "Deeds" };
+    int k = fe_choose_simple(a, "Select an Information Option.", opt, 2, 0);
+    if (k == 0) city_summary(a);
+    else if (k == 1) chronicle(a);
+}
+
 static int game_menu(app *a)
 {
     soa_state *s = a->s;
-    static const char *const opt[] = { "End Month", "Your Armies", "Cities", "Save Game", "Quit to Title", "Back" };
-    int k = fe_choose_simple(a, "GAME", opt, 6, 0);
+    static const char *const opt[] = { "End Month", "Your Armies", "Cities", "Information", "Save Game", "Quit to Title", "Back" };
+    int k = fe_choose_simple(a, "GAME", opt, 7, 0);
+    if (k == 3) { information_menu(a); return 0; }
+    if (k > 3) k--;
     if (k == 0) { if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); }
     else if (k == 1) {
         char lab[SOA_MAX_ARMIES][48];

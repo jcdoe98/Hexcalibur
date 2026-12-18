@@ -4,10 +4,11 @@ Found while hand-cleaning the decompile (`decomp/clean/`). Fixed items are in th
 this file lists what is still open.
 
 ## Battles (HEXWAR)
-- **Fog of war.** Recovery (2ACFh) runs a spotting pass (BFF8h, written out in
-  `decomp/clean/HEXWAR/turn.bas`): a stack nobody hostile can see is stored as a negative
-  HEX() entry and drawn hidden. The port shows every unit. (The height check it needs,
-  C345h, is now in the port as `height_blocked`.)
+- **Fog of war display.** Spotting is ported (Recovery's pass at each side's start,
+  looking around after each step, melee and hits showing stacks, Teleport). The front
+  end hides enemy stacks no one on your side has spotted. Whether the original also
+  drew your *own* unspotted stacks hidden is up to the WINDOW library's drawing, which
+  isn't traced; the port always shows them. The old range shading is kept as a guide.
 - **Picking a computer group** (346Eh) weighs units by hits²/full hits against the
   stacking limit (200) and takes only a contiguous run of the same pace; the port uses
   stacking points and skips over units of another pace.
@@ -30,5 +31,3 @@ this file lists what is still open.
   until next turn) is only partly in the front end.
 
 ## World (ARAGON)
-- **Information menu** (Weather, Player, Chronicle, City summary; ARAGON 0B12h-1543h) is
-  not in the front end yet. The chronicle is now kept and saved (.HI).
