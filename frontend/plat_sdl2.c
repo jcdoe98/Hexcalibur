@@ -20,7 +20,15 @@ typedef struct sdlp {
     SDL_Renderer *ren;
     SDL_Texture *tex;
     SDL_GameController *pads[8];
+    SDL_AudioDeviceID audio;
 } sdlp;
+
+static void sdl_audio(void *ctx, const int16_t *samples, int n, int rate)
+{
+    sdlp *p = ctx;
+    (void)rate;                          /* the device is opened at the core's rate, 22050 */
+    if (p->audio && n > 0) SDL_QueueAudio(p->audio, samples, (Uint32)n * 2);
+}
 
 static void open_pad(sdlp *p, int index)
 {
@@ -96,7 +104,7 @@ int main(int argc, char **argv)
     SDL_SetHint("SDL_APPLE_TV_CONTROLLER_UI_EVENTS", "0");
     SDL_SetHint("SDL_APPLE_TV_REMOTE_ALLOW_ROTATION", "0");
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_AUDIO) != 0) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
@@ -117,6 +125,11 @@ int main(int argc, char **argv)
     SDL_RenderSetIntegerScale(p.ren, SDL_TRUE);
     p.tex = SDL_CreateTexture(p.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, FE_W, FE_H);
     for (int i = 0; i < SDL_NumJoysticks(); i++) open_pad(&p, i);
+    SDL_AudioSpec want, have;           /* the PC speaker: square waves, mono */
+    SDL_zero(want);
+    want.freq = 22050; want.format = AUDIO_S16SYS; want.channels = 1; want.samples = 1024;
+    p.audio = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (p.audio) SDL_PauseAudioDevice(p.audio, 0);
 
     char game[1024], save[1024] = "";
     char *base = SDL_GetBasePath();
@@ -126,10 +139,11 @@ int main(int argc, char **argv)
     char *pref = SDL_GetPrefPath("SoAPort", "SwordOfAragon");
     if (pref) { snprintf(save, sizeof save, "%s", pref); SDL_free(pref); }
 
-    fe_platform plat = { &p, sdl_wait, sdl_present, NULL, game, save, (unsigned long)time(NULL) };
+    fe_platform plat = { &p, sdl_wait, sdl_present, NULL, game, save, (unsigned long)time(NULL), sdl_audio };
     int r = fe_run(&plat);
 
     for (int i = 0; i < 8; i++) if (p.pads[i]) SDL_GameControllerClose(p.pads[i]);
+    if (p.audio) SDL_CloseAudioDevice(p.audio);
     SDL_DestroyTexture(p.tex);
     SDL_DestroyRenderer(p.ren);
     SDL_DestroyWindow(p.win);

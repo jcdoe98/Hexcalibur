@@ -37,6 +37,8 @@ typedef struct fe_platform {
     const char *game_dir;   /* the folder holding SWORD.EXE and the script files */
     const char *save_dir;   /* a writable folder, ending in a path separator (or "") */
     unsigned long seed;
+    /* queue 16-bit mono samples to play after whatever is queued already. May be NULL. */
+    void (*audio)(void *ctx, const int16_t *samples, int n, int rate);
 } fe_platform;
 
 /* Run the game until the player quits. Returns 0, or 1 if the game files can't be loaded

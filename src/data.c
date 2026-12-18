@@ -77,6 +77,25 @@ soa_data *soa_data_load(const char *game_dir, char *errbuf, size_t errlen)
         return NULL;
     }
     qb_extract_data(buf, len, &d->sword_data, &d->sword_count);
+    /* The title's PLAY strings (SWORD 57FEh-5981h): string descriptors at DS:980Ch,
+       981Ah and 98ACh, each (length, address) with the text right after it. The file
+       offset of DS:0 is found from the first descriptor pointing just past itself. */
+    {
+        static const unsigned addr[3] = { 0x980c, 0x981a, 0x98ac };
+        for (size_t o = 0; o + 4 <= len; o++) {
+            unsigned l = buf[o] | buf[o + 1] << 8, ptr = buf[o + 2] | buf[o + 3] << 8;
+            if (ptr != addr[0] + 4 || l == 0 || l > 60) continue;
+            long delta = (long)o - (long)addr[0];
+            for (int i = 0; i < 3; i++) {
+                size_t at = (size_t)((long)addr[i] + delta);
+                if (at + 4 > len) break;
+                unsigned n = buf[at] | buf[at + 1] << 8, q = buf[at + 2] | buf[at + 3] << 8;
+                size_t t = (size_t)((long)q + delta);
+                if (n < sizeof d->tune[i] && t + n <= len) { memcpy(d->tune[i], buf + t, n); d->tune[i][n] = 0; }
+            }
+            break;
+        }
+    }
     free(buf);
     if (d->sword_count < 100) {
         snprintf(errbuf, errlen, "SWORD.EXE: found only %d DATA lines (wrong file?)", d->sword_count);

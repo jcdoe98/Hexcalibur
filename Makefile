@@ -4,7 +4,7 @@ CFLAGS  ?= -std=c99 -O2 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign
 CPPFLAGS += -Iinclude -D_POSIX_C_SOURCE=200809L
 LDLIBS  += -lm
 
-CORE = src/data.c src/exedata.c src/text.c src/state.c src/script.c src/month.c src/army.c src/units.c src/battle.c src/world.c src/pics.c
+CORE = src/data.c src/exedata.c src/text.c src/state.c src/script.c src/month.c src/army.c src/units.c src/battle.c src/world.c src/pics.c src/render.c src/sound.c
 OBJS = $(CORE:.c=.o)
 
 FE = frontend/fe.c frontend/gfx.c frontend/battle_ui.c frontend/units_ui.c

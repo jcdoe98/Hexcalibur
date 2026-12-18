@@ -99,6 +99,35 @@ void fe_draw_bg(app *a)
     else draw_title_bg(a);
 }
 
+/* ---- sounds ---- */
+#define RATE 22050
+static soa_play_state g_play;
+static void queue(app *a, const int16_t *buf, int n)
+{
+    if (a->sound && a->p->audio && n > 0) a->p->audio(a->p->ctx, buf, n, RATE);
+}
+
+void fe_chirp(app *a)                 /* SOUND 5000, 1: SOUND 2000, 1: SOUND 32767, 1 */
+{
+    static int16_t buf[RATE / 4];
+    int n = soa_sound_render(5000, 1, RATE, buf, RATE / 4);
+    n += soa_sound_render(2000, 1, RATE, buf + n, RATE / 4 - n);
+    n += soa_sound_render(32767, 1, RATE, buf + n, RATE / 4 - n);
+    queue(a, buf, n);
+}
+
+void fe_errbeep(app *a)               /* SOUND 1000, 2 */
+{
+    static int16_t buf[RATE / 4];
+    queue(a, buf, soa_sound_render(1000, 2, RATE, buf, RATE / 4));
+}
+
+void fe_play(app *a, const char *mml)
+{
+    static int16_t buf[RATE * 12];
+    if (mml) queue(a, buf, soa_play_render(&g_play, mml, RATE, buf, RATE * 12));
+}
+
 /* ---- pictures ---- */
 static int draw_pic(app *a, int file, int n, int scheme, int ca, int cb, int x, int y, int k)
 {
@@ -955,7 +984,7 @@ static void walk(app *a)
         int dir = dir_between(x, y, nx, ny);
         if (!dir) break;
         int r = soa_world_move(s, a->d, &a->io, ai, dir, &stopped);
-        if (r < 0) { fe_set_status(a, "%s", soa_world_error_text(r)); break; }
+        if (r < 0) { fe_set_status(a, "%s", soa_world_error_text(r)); fe_errbeep(a); break; }
         ai = leader_army(a);
         if (ai >= 0) cursor_to(a, s->f.army[ai].x, s->f.army[ai].y);
         draw_world(a);
@@ -989,7 +1018,7 @@ static void move_mode(app *a, int ai)
         else if (k == FE_BACK) break;
         else if (k == FE_OK) {
             if (a->pathn > 1) { a->moving = 0; walk(a); }
-            else if (!(a->cx == sx && a->cy == sy)) fe_set_status(a, "No way there.");
+            else if (!(a->cx == sx && a->cy == sy)) { fe_set_status(a, "No way there."); fe_errbeep(a); }
             break;
         }
     }
@@ -1026,13 +1055,13 @@ static void hex_orders(app *a)
     if (k < 0) return;
     switch (act[k]) {
     case A_MOVE:
-        if (soa_world_moves_left(s, h.army) <= 0) fe_set_status(a, "No Movement Remaining.");
+        if (soa_world_moves_left(s, h.army) <= 0) { fe_set_status(a, "No Movement Remaining."); fe_errbeep(a); }
         else move_mode(a, h.army);
         break;
     case A_CAMP:
         if (fe_confirm(a, "CAMP", "Camp here? No more moves this month; next month half moves and half losses.")) {
             int r = soa_world_camp(s, h.army);
-            if (r < 0) fe_set_status(a, "Not Enough Movement Remaining.");
+            if (r < 0) { fe_set_status(a, "Not Enough Movement Remaining."); fe_errbeep(a); }
             else fe_set_status(a, "The army makes camp.");
         }
         break;
@@ -1088,14 +1117,23 @@ static void information_menu(app *a)
 static int game_menu(app *a)
 {
     soa_state *s = a->s;
-    const char *opt[] = { "End Month", "Your Armies", "Cities", "Information",
-                          a->classic ? "Overview Map" : "Classic Map", "Save Game", "Quit to Title", "Back" };
-    int k = fe_choose_simple(a, "GAME", opt, a->pics ? 8 : 7, 0);
-    if (!a->pics && k >= 4) k++;
-    if (k == 3) { information_menu(a); return 0; }
-    if (k == 4) { a->classic = !a->classic; return 0; }
-    if (k > 4) k -= 2;
-    else if (k > 3) k--;
+    enum { G_END, G_ARMIES, G_CITIES, G_SAVE, G_QUIT, G_INFO, G_MAP, G_SOUND, G_BACK };
+    const char *opt[9];
+    int act[9], no = 0;
+    opt[no] = "End Month"; act[no++] = G_END;
+    opt[no] = "Your Armies"; act[no++] = G_ARMIES;
+    opt[no] = "Cities"; act[no++] = G_CITIES;
+    opt[no] = "Information"; act[no++] = G_INFO;
+    if (a->pics) { opt[no] = a->classic ? "Overview Map" : "Classic Map"; act[no++] = G_MAP; }
+    if (a->p->audio) { opt[no] = a->sound ? "Sound Off" : "Sound On"; act[no++] = G_SOUND; }
+    opt[no] = "Save Game"; act[no++] = G_SAVE;
+    opt[no] = "Quit to Title"; act[no++] = G_QUIT;
+    opt[no] = "Back"; act[no++] = G_BACK;
+    int sel = fe_choose_simple(a, "GAME", opt, no, 0);
+    int k = sel < 0 ? G_BACK : act[sel];
+    if (k == G_INFO) { information_menu(a); return 0; }
+    if (k == G_MAP) { a->classic = !a->classic; return 0; }
+    if (k == G_SOUND) { a->sound = !a->sound; return 0; }
     if (k == 0) { if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); }
     else if (k == 1) {
         char lab[SOA_MAX_ARMIES][48];
@@ -1215,6 +1253,7 @@ int fe_run(const fe_platform *p)
 
     char err[256];
     a->pics = soa_pics_load(p->game_dir);       /* optional: shapes are drawn without them */
+    a->sound = 1;
     a->pic_file = SOA_PIC_FEATURE;
     a->d = soa_data_load(p->game_dir, err, sizeof err);
     if (!a->d) {
@@ -1222,6 +1261,8 @@ int fe_run(const fe_platform *p)
                 "Copy the folder holding SWORD.EXE from your own copy of the game.", p->game_dir, err);
         return 1;
     }
+    fe_play(a, soa_title_tune(a->d, 0));        /* SWORD 57FEh: the fanfare under the title */
+    fe_play(a, soa_title_tune(a->d, 1));
     while (!a->quit) {
         const char *opt[3];
         int act[3], n = 0;

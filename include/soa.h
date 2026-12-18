@@ -234,6 +234,14 @@ int  soa_pics_bounds(const soa_pics *p, int file, int n, int scheme, int *x0, in
 /* the title screen: LOGO picture, x, y per piece (SWORD DATA 23368); returns the count */
 int  soa_title_layout(const soa_data *d, int out[][3], int max);
 
+/* Sound: PC-speaker square waves, 16-bit mono at the given rate. Returns samples written. */
+int  soa_sound_render(int freq, double ticks, int rate, int16_t *out, int max);  /* SOUND f, ticks */
+typedef struct soa_play_state { int octave, length, tempo; double art; } soa_play_state;  /* zero = defaults */
+int  soa_play_render(soa_play_state *st, const char *mml, int rate, int16_t *out, int max); /* PLAY */
+/* The title's PLAY strings, read from SWORD.EXE: 0 the settings, 1 the fanfare, 2 the
+   credits' phrase; NULL if not found */
+const char *soa_title_tune(const soa_data *d, int i);
+
 /* Original game data loaded from the player's files */
 
 /* Load from a folder holding SWORD.EXE and the script files. NULL on failure; errbuf gets a reason. */

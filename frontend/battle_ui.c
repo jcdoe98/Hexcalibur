@@ -536,7 +536,7 @@ static int pick_units(bui *bu, int x, int y)
 
 static void report(bui *bu, int r, const char *ok)
 {
-    if (r < 0) set_status_battle(bu->a, soa_battle_error_text(r));
+    if (r < 0) { set_status_battle(bu->a, soa_battle_error_text(r)); fe_errbeep(bu->a); }
     else if (ok) set_status_battle(bu->a, ok);
     show_events(bu, "");
 }
@@ -800,7 +800,7 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
     }
     scroll_to_cursor(bu);
     show_events(bu, "BEFORE YOUR TURN");
-    if (my_turn) place_units(bu);                /* reinforcements due now */
+    if (my_turn) { fe_chirp(bu->a); place_units(bu); }   /* your turn; reinforcements due */
 
     while (my_turn && !a->quit) {
         refresh(bu);
@@ -820,7 +820,7 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
             char t[32];
             snprintf(t, sizeof t, "TURN %d", in.turn);
             show_events(bu, my_turn ? t : "");
-            if (my_turn) place_units(bu);
+            if (my_turn) { fe_chirp(bu->a); place_units(bu); }
         }
     }
     if (a->quit) soa_battle_quit(bu->b);

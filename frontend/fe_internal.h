@@ -50,6 +50,7 @@ typedef struct app {
     soa_pics *pics;
     int pic_file;                       /* the file opcode 7 draws from */
     int classic;                        /* world map in the original's layout, zoomed */
+    int sound;                          /* SoundOn (2A08h): the command line's V turns it off */
     struct { int file, n, x, y, scheme; } scene[24];
     int nscene;
     /* move mode */
@@ -80,6 +81,10 @@ int  fe_enter_text(app *a, const char *title, char *buf, int len);
    returns 0 if there is no such picture */
 int  fe_draw_pic(app *a, int file, int n, int scheme, int x, int y, int k);
 int  fe_draw_pic_colours(app *a, int file, int n, int ca, int cb, int x, int y, int k);
+/* the original's sounds (WINDOW CHIRP 0758h, ERRBEEP 07B2h; PLAY) */
+void fe_chirp(app *a);
+void fe_errbeep(app *a);
+void fe_play(app *a, const char *mml);
 
 /* units_ui.c: the army screen and unit menu (ARAGON 2F82h) */
 void fe_army_screen(app *a, int army);

@@ -51,6 +51,7 @@ struct soa_data {
     char          terrain_map[32][13];             /* ARAGON DATA 727-730: battle maps by terrain */
     qb_data_line *sword_data;
     int           sword_count;
+    char          tune[3][64];                     /* SWORD's PLAY strings (title fanfare) */
     soa_script    scripts[SOA_MAX_SCRIPTS];
     int           script_count;
 };
