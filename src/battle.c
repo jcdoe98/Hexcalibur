@@ -47,6 +47,7 @@ struct soa_battle {
     char map_name[13];
     int ended, retreated;
     int asked;                   /* 8940h: times the computer offered to quit */
+    int last_fire_hits;          /* 8B38h */
 };
 
 static int imin(int a, int b) { return a < b ? a : b; }
@@ -506,6 +507,12 @@ static int line_blocked(const soa_battle *b, int x0, int y0, int x1, int y1)
     return 0;
 }
 
+/* FireCommand (5D5Ah-6544h). Every unit of the group shoots (and pays: half its
+   movement, up to 2 stamina, one round), but only those with ammunition and a hit
+   chance above 0 do harm. Hit chance: 0-50 + terrain + morale/20 + field 11 + the
+   target's defence, less 15 past short range, 50 past medium, 150 past long; at most
+   100. The target's defence is its armour (field 4) weighted by hits^2/full hits,
+   2 less for each entrenched one. */
 static int fire(soa_battle *b, group *g, int tx, int ty)
 {
     group tgt;
@@ -513,48 +520,56 @@ static int fire(soa_battle *b, group *g, int tx, int ty)
     if (!tgt.n) return 0;
     int dist = soa_hex_distance(g->x, g->y, tx, ty);
     int range = imax(0, dist * 3 - 1);
-    if (line_blocked(b, g->x, g->y, tx, ty)) return 0;   /* "Line of Fire Blocked." */
-    int defsum = 0, tfigs = 0;
+    if (line_blocked(b, g->x, g->y, tx, ty)) {
+        if (b->side == b->human) say(b, "Line of Fire Blocked.");
+        return 0;
+    }
+    double defsum = 0;
+    int wsum = 0;
     for (int i = 0; i < tgt.n; i++) {
         bunit *v = &b->u[tgt.idx[i]];
-        int f = figures(b, v);
-        defsum += stat(b, v, 4) * f;
-        if (v->status & 1) defsum -= 2 * f;
-        tfigs += imax(1, f);
+        int w = soa_cint((double)v->hits * v->hits / imax(1, stat(b, v, 1)));
+        defsum += (double)stat(b, v, 4) * w;
+        if (v->status & 1) defsum -= w * 2;
+        wsum += imax(1, w);
     }
-    int def = soa_cint((double)defsum / imax(1, tfigs) * 10);
+    int def = soa_cint(defsum / imax(1, wsum) * 10);
     int ter = terrain_mod(b, g->x, g->y, tx, ty);
     int tstack = stack_points(b, tx, ty);
     double total = 0;
-    int shots = 0;
     for (int i = 0; i < g->n; i++) {
         bunit *u = &b->u[g->idx[i]];
-        if (!can_fire(b, u) || range > stat(b, u, 16)) continue;
         int mod = soa_cint(10.0 * tstack / STACK_LIMIT);
         if (range < 3) mod += 10 * stat(b, u, 13);
         if (b->vis < range) mod -= 50;
         double hit = rnd(b) * 50 + ter + u->morale / 20.0 + stat(b, u, 11) + def;
-        if (range > stat(b, u, 14)) hit -= 15;
-        if (range > stat(b, u, 15)) hit -= 50;
+        if (stat(b, u, 14) < range) hit -= 15;
+        if (stat(b, u, 15) < range) hit -= 50;
+        if (stat(b, u, 16) < range) hit -= 150;
         if (hit > 100) hit = 100;
-        if (hit > 0) {
+        if (u->ammo > 0 && hit > 0) {
             double dmg = (mod / 256.0 + 0.390625) * stat(b, u, 12) * u->hits / imax(1, stat(b, u, 1)) * hit / 256.0;
             if (dmg > 0) total += dmg;
         }
         u->moves = imax(0, u->moves - soa_cint(stat(b, u, 5) * 0.5));
         u->stamina = imax(0, soa_cint(u->stamina - rnd(b) * 2));
         u->ammo = imax(0, u->ammo - 1);
-        shots++;
     }
-    if (!shots) return 0;
     int dealt = 0;
-    for (int i = 0; i < tgt.n; i++) {
+    for (int i = 0; i < tgt.n; i++) {                       /* 6340h: each target's share */
         bunit *v = &b->u[tgt.idx[i]];
         int a = b->bless[v->side] + b->prayer[v->side];
         int share = soa_cint(floor((20 + stat(b, v, 4) * 10 + ter - a + rnd(b) * 60 - def) / imax(5, ter + 50) * total));
-        if (share > 0) { dealt += imin(share, v->hits); damage(b, v, share, 0); }
+        if (share > 0) {
+            int got = imin(share, v->hits);
+            say(b, "%d Hits to %s", got, b->s->f.name[v->type]);
+            dealt += got;
+            damage(b, v, share, 0);
+        }
     }
-    say(b, "%s fires: %d Hits to %s.", b->s->bset.name[g->side], dealt, b->s->bset.name[tgt.side]);
+    if (dealt > 0) say(b, "Total %d Hits to %s Units.", dealt, b->s->bset.name[tgt.side]);
+    else say(b, "%s is unharmed.", b->s->bset.name[tgt.side]);
+    b->last_fire_hits = dealt;
     return 1;
 }
 
@@ -1199,14 +1214,24 @@ static void ai_group(soa_battle *b, group *g)
     if (!b->opened[s]) { b->opened[s] = 1; supply_units(b, g->idx, g->n, 5, 1, NULL); }
     /* 4D22h / 4918h: casters work their spells before anything else */
     if (ai_cast(b, g, 1, tx, ty, mor)) return;
-    int shoot = 0;
-    for (int i = 0; i < g->n; i++) if (can_fire(b, &b->u[g->idx[i]])) shoot = 1;
-    if (shoot) {
-        int sr = 0;
-        for (int i = 0; i < g->n; i++) sr = imax(sr, stat(b, &b->u[g->idx[i]], 14));
-        int F = soa_cint(sr + rnd(b) * (G / 2.0 + 5));
-        int range = imax(0, d - 1);
-        if (range > 0 && range <= F && fire(b, g, tx, ty)) return;
+    /* 4918h: Reach = the shortest short range + 0-(5 + G/2). A group that can supply
+       (every unit has a long range, 2+ moves) and is armed fires if the target is within
+       Reach; FireCommand then aims at the strongest stack in sight (WantWeak 0), as long
+       as it is within the group's shortest long range. */
+    int minshort = 29999, minlong = 29999, armed = 1, mv = 29999;
+    for (int i = 0; i < g->n; i++) {
+        bunit *u = &b->u[g->idx[i]];
+        minshort = imin(minshort, stat(b, u, 14));
+        minlong = imin(minlong, stat(b, u, 16));
+        mv = imin(mv, u->moves);
+        if (u->ammo < 1) armed = 0;
+    }
+    int reach = soa_cint(minshort + rnd(b) * (5 + G * 0.5));
+    if (minlong > 0 && mv >= 2 && armed && reach >= d && d > 0) {
+        int fx, fy;
+        find_target(b, g, 0, &fx, &fy);
+        int range = imax(0, soa_hex_distance(g->x, g->y, fx, fy) * 3 - 1);
+        if (range > 0 && range <= minlong && fire(b, g, fx, fy)) return;
     }
     if (dist == 1) {   /* adjacent and no shot: attack */
         melee(b, g, tx, ty, dir_toward(g->x, g->y, tx, ty), 0);
@@ -1214,16 +1239,14 @@ static void ai_group(soa_battle *b, group *g)
     }
     /* 49E3h: a forced march if the group is fresh enough (stamina) and able (morale
        50+, nearly full moves) */
-    int stam = 0, can_force = 1, dug_in = 1, minsr = 29999;
+    int stam = 0, can_force = 1, dug_in = 1;
     for (int i = 0; i < g->n; i++) {
         bunit *u = &b->u[g->idx[i]];
         stam += u->stamina;
         if (u->morale < 50 || u->moves < stat(b, u, 5) * 0.9) can_force = 0;
         if (!(u->status & 1)) dug_in = 0;
-        minsr = imin(minsr, stat(b, u, 14));
     }
     int force = 50 + rnd(b) * 50 <= (double)stam / g->n && can_force;
-    int reach = soa_cint(minsr + rnd(b) * (5 + G * 0.5));
     (void)gx; (void)gy;
     ai_move(b, g, G, mor, force, tx, ty, reach, dug_in, b->attempts < 2);
 }
