@@ -19,3 +19,6 @@
 *.HI
 TERRAIN/
 decoded_text/
+third_party/
+build/
+build-*/
