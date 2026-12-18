@@ -8,7 +8,7 @@ the statements that matter: variable and array writes, branches, GOSUBs, FN call
 runtime calls. At a label reached only by jumps the register state is unknown
 and shown as ax@LABEL.
 """
-import re, sys
+import os, re, sys
 
 import os as _os
 SYMS = {}   # far SUB names: QB_SYMS file of "NAME seg:off" lines
@@ -45,6 +45,32 @@ def mem(addr_expr):
         if a in CONSTS: return CONSTS[a]
         return vname(a)
     return '[' + addr_expr + ']'
+
+# String constants: QB_DSIMG=image:base gives the program image and the image offset of
+# DS:0, so a descriptor address (length word, pointer word) can be shown as its text.
+STRC = {}
+def _load_strc():
+    spec = os.environ.get('QB_DSIMG')
+    if not spec: return
+    f, b = spec.rsplit(':', 1); b = int(b, 16); d = open(f, 'rb').read()
+    for a in range(0, 0x10000, 2):
+        if b + a + 4 > len(d): break
+        n = d[b + a] | d[b + a + 1] << 8; q = d[b + a + 2] | d[b + a + 3] << 8
+        if n < 80 and q > a and b + q + n <= len(d):
+            t = d[b + q:b + q + n]
+            if all(32 <= c < 127 for c in t): STRC[a] = '"%s"' % t.decode()
+
+def sval(v):
+    """a string operand: a register value that is the address of a descriptor"""
+    m = re.fullmatch(r'#0x([0-9a-f]+)', v or '')
+    if m:
+        a = int(m.group(1), 16)
+        return STRC.get(a, vname(a) + '$')
+    m = re.fullmatch(r'\[bp\+0x([0-9a-f]+)\]', v or '')
+    if m: return 'arg%X$' % int(m.group(1), 16)
+    if v and v.isdigit() and int(v) in STRC: return STRC[int(v)]
+    if v and v.isdigit() and 0x1900 <= int(v) < 0x2a00: return vname(int(v)) + '$'
+    return v or '?$'
 
 def paren(e):
     if re.fullmatch(r'[\w@.$#\[\]()]+', e) and e.count('(') == e.count(')'):
@@ -108,6 +134,8 @@ COND = {'jl': '<', 'jnl': '>=', 'jg': '>', 'jng': '<=', 'jz': '=', 'jnz': '<>',
         'ja': '>', 'jna': '<=', 'jc': '<', 'jnc': '>=', 'jb': '<', 'jnb': '>='}
 
 BYTES = {}
+STROPS = {'RT' + o for o in ('3D_10', '3D_11', '3D_0A', '3D_0B', '3D_0C', '3D_0D', '3D_0F', '3D_05', '3D_06',
+          '3D_09', '3D_13', '3D_43', '3F_55', '3F_61', '3F_62', '3F_BA', '3F_BB')}
 def ab_n(a):
     # the exponent byte follows the 3-byte call, after two NOP pads if present
     q = a + 3
@@ -115,6 +143,7 @@ def ab_n(a):
     return BYTES.get(q, 0)
 
 def main():
+    _load_strc()
     args = sys.argv[1:]
     if '--hexwar' in args:
         args.remove('--hexwar')
@@ -340,6 +369,26 @@ def main():
                     R['bx'] = 'CINT(%s)' % FAC
                 elif rt == 'RT3F_75':
                     R['bx'] = 'CINT(%s)' % mem(R.get('si', '?'))
+                elif rt in STROPS:
+                    bx, dx, cx, ax = (R.get(r, r + '?') for r in ('bx', 'dx', 'cx', 'ax'))
+                    o = rt[2:]
+                    if o == '3D_10': R['bx'] = 'STR$(%s)' % bx
+                    elif o == '3D_11': R['bx'] = 'STR$(%s)' % FAC
+                    elif o == '3D_0A': R['bx'] = 'MID$(%s, %s%s)' % (sval(bx), dx, '' if cx in ('0x7fff', '32767') else ', ' + cx)
+                    elif o == '3D_0B': R['bx'] = 'LEFT$(%s, %s)' % (sval(bx), dx)
+                    elif o == '3D_0C': R['bx'] = 'RIGHT$(%s, %s)' % (sval(bx), dx)
+                    elif o == '3D_0D': R['bx'] = 'SPACE$(%s)' % bx
+                    elif o == '3D_0F': R['bx'] = 'STRING$(%s, %s)' % (bx, sval(dx))
+                    elif o == '3D_05': R['bx'] = 'CHR$(%s)' % bx
+                    elif o == '3D_06': R['bx'] = 'INKEY$'
+                    elif o == '3D_09': R['bx'] = 'INSTR(%s, %s)' % (sval(bx), sval(dx))
+                    elif o == '3D_13': FAC = 'VAL(%s)' % sval(bx)
+                    elif o == '3D_43': FAC = 'TIMER'
+                    elif o == '3F_55': R['bx'] = '%s + %s' % (sval(ax), sval(bx))
+                    elif o == '3F_61': emit(a, '%s = %s' % (sval(dx), sval(bx)))
+                    elif o == '3F_62': last = (sval(ax), sval(bx))
+                    elif o == '3F_BA': R['bx'] = 'LEN(%s)' % sval(bx)
+                    elif o == '3F_BB': R['bx'] = 'ASC(%s)' % sval(bx)
                 elif rt == 'RT3D_34':
                     FAC = 'RND'
                 elif rt == 'RT3D_03':
