@@ -20,6 +20,17 @@
  *       T1 and T4 are multiplied by (difficulty + 3) \ 5   (integer division, as compiled)
  *       T5, T6, T7 = 0
  */
+/* ShortName$ (2A20h, SWORD 1758h and 2300h): the ruler's name up to the first space,
+   at most 8 letters; no space, or one past the 9th letter, takes the first 8. Scripts'
+   & and the game-over text use it. */
+void soa_short_name(const soa_state *s, char out[9])
+{
+    const char *nm = s->player_name, *sp = strchr(nm, ' ');
+    int n = sp ? (int)(sp - nm) : -1;
+    if (n > 8 || n < 1) n = 8;
+    snprintf(out, 9, "%.*s", n, nm);
+}
+
 int soa_new_game(soa_state *s, const soa_data *d, const soa_setup *setup, char *errbuf, size_t errlen)
 {
     qb_reader r;
@@ -65,6 +76,13 @@ int soa_new_game(soa_state *s, const soa_data *d, const soa_setup *setup, char *
 
     /* SWORD 098Bh: fixed unit types; 1640h: the ruler; 1870h: the standard units */
     soa_fixed_types(s, d);
+    {   /* 1862h: the chronicle's first entry */
+        char sn[9];
+        soa_short_name(s, sn);
+        snprintf(s->chronicle, sizeof s->chronicle,
+                 "April 871 QJ: %s becomes|ruler of the small city called Aladda|"
+                 "after the death of the child's father.||", sn);
+    }
     if (soa_build_party(s, d, setup->player_class, setup->standard_units)) {
         snprintf(errbuf, errlen, "ran out of DATA while building the starting army");
         return -1;

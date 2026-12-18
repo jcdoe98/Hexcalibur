@@ -354,7 +354,8 @@ void soa_game_over(soa_state *s, const soa_data *d, const soa_io *io)
     if (s->game_over) return;
     if (d && soa_find_script(d, "GAMEOVER")) soa_run_script(s, d, io, "GAMEOVER", s->cur_city);
     s->game_over = 1;
-    const char *nm = s->player_name;
+    char nm[9];
+    soa_short_name(s, nm);                         /* ShortName$ */
     int age = s->year + 20, men = s->f.types[1][TY_MEN];
     soa_textf(io, "*****   G A M E   O V E R   *****");
     if (men == 0) {

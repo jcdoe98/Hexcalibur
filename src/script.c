@@ -205,7 +205,8 @@ static void fill_placeholders(vm *m, const char *in, char *out, size_t outlen)
         char num[48];
         /* 97D6h: & the ruler's name, $ the current city (nothing outside 0-19),
            ~ the date, # operand A */
-        if (*p == '&') rep = m->s->player_name;
+        char sn[9];
+        if (*p == '&') { soa_short_name(m->s, sn); rep = sn; }      /* ShortName$ */
         else if (*p == '$') rep = city_ok(m->city) ? m->s->city_name[m->city] : "";
         else if (*p == '~') {
             snprintf(num, sizeof num, "%s %d", soa_month_name(m->s->month), m->s->year + SOA_YEAR_BASE);

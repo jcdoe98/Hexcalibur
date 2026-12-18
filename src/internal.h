@@ -76,6 +76,9 @@ void soa_fixed_types(soa_state *s, const soa_data *d);
 int  soa_build_party(soa_state *s, const soa_data *d, int player_class, int standard_units);
 void soa_character_kit(soa_state *s, const soa_data *d, int type);
 
+/* state.c */
+void soa_short_name(const soa_state *s, char out[9]);   /* ShortName$ 2A20h */
+
 /* util */
 void soa_debugf(const soa_io *io, const char *fmt, ...);
 void soa_textf(const soa_io *io, const char *fmt, ...);
