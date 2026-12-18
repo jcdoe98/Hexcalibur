@@ -1,0 +1,9 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-tvos ]
+install-name: '/usr/lib/libobjc.A.dylib'
+current-version: 1
+exports:
+  - targets: [ arm64-tvos ]
+    symbols: [ _objc_allocateClassPair, _objc_getClass, _objc_msgSend, _objc_registerClassPair, _class_addMethod, _sel_registerName ]
+...

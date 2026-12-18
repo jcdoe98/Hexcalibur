@@ -4,6 +4,27 @@ Everything here was written without a Mac, so expect a round of fixes the first 
 What is known to work: the core, the front end and the CMake build on Linux; the SDL
 platform file (`frontend/plat_sdl2.c`) type-checks against SDL 2.30's API.
 
+## Quickest: an .ipa for sideloading (no Mac needed)
+
+    tools/build_tvos_ipa.sh /path/to/your/game/folder      # -> build-tvos/SwordOfAragon.ipa
+
+This works on Linux or a Mac with only clang and LLVM's ld64.lld (Ubuntu: `apt install
+clang lld`). It needs no Xcode, no tvOS SDK and no SDL. `frontend/plat_tvos.c` talks to
+UIKit through the Objective-C runtime from plain C. `platform/apple/darwin` holds the few
+C headers and the `.tbd` link stubs (the system functions the game calls, by library) that
+stand in for the SDK. Your game files are copied into the app, so keep the .ipa to
+yourself.
+
+Install it with atvloadly (or Sideloadly/AltStore): it signs the app with your Apple ID.
+A free Apple ID's signature lasts 7 days; atvloadly can refresh it automatically.
+
+This build's controls: swipe or click the remote's edges to move, click for OK, Menu (<)
+for Back, Play/Pause for the game menu. Game controllers send the same presses (A, B and
+the d-pad). The TV button leaves the app. Saves go to Library/Caches, which tvOS may clear
+when the box is short of space. There's no app icon yet; the tile shows blank.
+
+The SDL route below is still the way to build from Xcode.
+
 ## What you need
 - A Mac with Xcode (and its tvOS platform) and CMake (`brew install cmake`).
 - Your Sword of Aragon folder: the one holding SWORD.EXE, ARAGON.EXE, HEXWAR.EXE, the

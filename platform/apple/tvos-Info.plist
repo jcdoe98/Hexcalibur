@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>     <string>en</string>
+	<key>CFBundleDisplayName</key>           <string>Sword of Aragon</string>
+	<key>CFBundleExecutable</key>            <string>SwordOfAragon</string>
+	<key>CFBundleIdentifier</key>            <string>@BUNDLE_ID@</string>
+	<key>CFBundleInfoDictionaryVersion</key> <string>6.0</string>
+	<key>CFBundleName</key>                  <string>Sword of Aragon</string>
+	<key>CFBundlePackageType</key>           <string>APPL</string>
+	<key>CFBundleShortVersionString</key>    <string>@VERSION@</string>
+	<key>CFBundleVersion</key>               <string>@BUILD@</string>
+	<key>CFBundleSupportedPlatforms</key>    <array><string>AppleTVOS</string></array>
+	<key>DTPlatformName</key>                <string>appletvos</string>
+	<key>DTSDKName</key>                     <string>appletvos17.0</string>
+	<key>LSRequiresIPhoneOS</key>            <true/>
+	<key>MinimumOSVersion</key>              <string>13.0</string>
+	<key>UIDeviceFamily</key>                <array><integer>3</integer></array>
+	<key>UIRequiredDeviceCapabilities</key>  <array><string>arm64</string></array>
+	<key>UIUserInterfaceStyle</key>          <string>Dark</string>
+</dict>
+</plist>

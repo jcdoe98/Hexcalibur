@@ -1,0 +1,9 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-tvos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+current-version: 1
+exports:
+  - targets: [ arm64-tvos ]
+    symbols: [ ___stack_chk_fail, ___stack_chk_guard, __dispatch_main_q, _atoi, _bzero, _calloc, _dispatch_async_f, _exit, _exp2, _fclose, _fopen, _fprintf, _fputc, _fputs, _fread, _free, _frexp, _fseek, _ftell, _fwrite, _ldexp, _malloc, _memcpy, _memmove, _memset, _memset_pattern16, _qsort, _realloc, _snprintf, _strcat, _strchr, _strcmp, _strlen, _strtod, _strtol, _time, _vsnprintf, _pthread_attr_init, _pthread_attr_setstacksize, _pthread_cond_init, _pthread_cond_signal, _pthread_cond_wait, _pthread_create, _pthread_mutex_init, _pthread_mutex_lock, _pthread_mutex_unlock, ___stderrp, ___stdoutp, _floor, _ceil, _fabs, _sqrt, _pow, _nearbyint, _round, _strncmp, _strcpy, _strncpy, _strrchr, _strstr, _memcmp, _abs, _printf, _puts, _putchar, _fflush, _vfprintf, _sprintf, _fgetc, _fgets, _remove, _rename, dyld_stub_binder ]
+...

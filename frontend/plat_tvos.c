@@ -1,0 +1,296 @@
+/*
+ * Apple TV platform for the front end, written in C on the Objective-C runtime, so it
+ * builds without Xcode or SDL (tools/build_tvos_ipa.sh; docs/APPLE_TV.md).
+ *
+ * The game runs on its own thread and blocks in wait_input; UIKit runs the main thread.
+ *   Siri Remote: swipe or click the edges = arrows, click = OK, Menu (<) = Back,
+ *   Play/Pause = the game menu. Game controllers send the same presses (A, B, d-pad).
+ *   The TV button still leaves the app.
+ * Frames go to a CALayer, scaled to the screen with sharp pixels. Sound goes through an
+ * AudioQueue. The game files are the "game" folder in the app; saves go to
+ * Library/Caches (tvOS may clear it when space runs short).
+ */
+#include "fe.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+/* ---------------- the system interfaces used (declared here: no SDK headers) ---------------- */
+
+typedef void *id;
+typedef void *SEL;
+typedef void *Class;
+typedef void (*IMP)(void);
+extern id    objc_getClass(const char *name);
+extern SEL   sel_registerName(const char *name);
+extern Class objc_allocateClassPair(Class super, const char *name, size_t extra);
+extern void  objc_registerClassPair(Class cls);
+extern bool  class_addMethod(Class cls, SEL name, IMP imp, const char *types);
+extern void  objc_msgSend(void);
+extern int   UIApplicationMain(int argc, char **argv, id principal, id delegate);
+extern id    NSHomeDirectory(void);
+
+typedef struct { double x, y, w, h; } CGRect;
+typedef void *CGColorSpaceRef, *CGDataProviderRef, *CGImageRef;
+extern CGColorSpaceRef   CGColorSpaceCreateDeviceRGB(void);
+extern CGDataProviderRef CGDataProviderCreateWithData(void *info, const void *data, size_t size,
+                                                      void (*release)(void *info, const void *data, size_t size));
+extern CGImageRef CGImageCreate(size_t w, size_t h, size_t bpc, size_t bpp, size_t stride, CGColorSpaceRef cs,
+                                uint32_t info, CGDataProviderRef p, const double *decode, bool interp, int intent);
+extern void CGDataProviderRelease(CGDataProviderRef);
+extern void CGImageRelease(CGImageRef);
+extern id kCAFilterNearest, kCAGravityResizeAspect;
+
+typedef struct { long sig; char opaque[56]; } pthread_mutex_t;
+typedef struct { long sig; char opaque[40]; } pthread_cond_t;
+typedef struct { long sig; char opaque[56]; } pthread_attr_t;
+typedef void *pthread_t;
+extern int pthread_mutex_init(pthread_mutex_t *, const void *);
+extern int pthread_mutex_lock(pthread_mutex_t *);
+extern int pthread_mutex_unlock(pthread_mutex_t *);
+extern int pthread_cond_init(pthread_cond_t *, const void *);
+extern int pthread_cond_wait(pthread_cond_t *, pthread_mutex_t *);
+extern int pthread_cond_signal(pthread_cond_t *);
+extern int pthread_attr_init(pthread_attr_t *);
+extern int pthread_attr_setstacksize(pthread_attr_t *, size_t);
+extern int pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+
+struct dispatch_queue_s;
+extern struct dispatch_queue_s _dispatch_main_q;
+extern void dispatch_async_f(struct dispatch_queue_s *q, void *ctx, void (*fn)(void *));
+
+typedef struct {
+    double   rate;
+    uint32_t format, flags, bytes_per_packet, frames_per_packet, bytes_per_frame, channels, bits, reserved;
+} AudioStreamBasicDescription;
+typedef struct {
+    uint32_t capacity;
+    void    *const data;
+    uint32_t size;
+    void    *user;
+    uint32_t desc_capacity;
+    void    *descs;
+    uint32_t desc_count;
+} AudioQueueBuffer;
+typedef void *AudioQueueRef;
+extern int AudioQueueNewOutput(const AudioStreamBasicDescription *, void (*cb)(void *, AudioQueueRef, AudioQueueBuffer *),
+                               void *user, void *runloop, void *mode, uint32_t flags, AudioQueueRef *out);
+extern int AudioQueueAllocateBuffer(AudioQueueRef, uint32_t bytes, AudioQueueBuffer **out);
+extern int AudioQueueEnqueueBuffer(AudioQueueRef, AudioQueueBuffer *, uint32_t n, const void *descs);
+extern int AudioQueueStart(AudioQueueRef, const void *time);
+
+/* messages, each cast to its exact type (arm64 passes variadic arguments differently) */
+static SEL S(const char *n) { return sel_registerName(n); }
+static id C(const char *n) { return objc_getClass(n); }
+static id M(id o, const char *s) { return ((id (*)(id, SEL))objc_msgSend)(o, S(s)); }
+static id M1(id o, const char *s, id a) { return ((id (*)(id, SEL, id))objc_msgSend)(o, S(s), a); }
+static id M2(id o, const char *s, id a, id b) { return ((id (*)(id, SEL, id, id))objc_msgSend)(o, S(s), a, b); }
+static id MI(id o, const char *s, long a) { return ((id (*)(id, SEL, long))objc_msgSend)(o, S(s), a); }
+static long ML(id o, const char *s) { return ((long (*)(id, SEL))objc_msgSend)(o, S(s)); }
+static void MB(id o, const char *s, bool a) { ((void (*)(id, SEL, bool))objc_msgSend)(o, S(s), a); }
+static id MS(id o, const char *s, const char *str) { return ((id (*)(id, SEL, const char *))objc_msgSend)(o, S(s), str); }
+static id MR(id o, const char *s, CGRect r) { return ((id (*)(id, SEL, CGRect))objc_msgSend)(o, S(s), r); }
+static CGRect MRect(id o, const char *s) { return ((CGRect (*)(id, SEL))objc_msgSend)(o, S(s)); }
+static const char *MCstr(id o, const char *s) { return ((const char *(*)(id, SEL))objc_msgSend)(o, S(s)); }
+
+/* ---------------- input: the main thread queues actions, the game thread waits ---------------- */
+
+static pthread_mutex_t g_lock;
+static pthread_cond_t g_cond;
+static int g_queue[64], g_head, g_tail;
+
+static void push_action(int a)
+{
+    pthread_mutex_lock(&g_lock);
+    int next = (g_tail + 1) % 64;
+    if (next != g_head) { g_queue[g_tail] = a; g_tail = next; }   /* drop when far behind */
+    pthread_cond_signal(&g_cond);
+    pthread_mutex_unlock(&g_lock);
+}
+
+static int tv_wait(void *ctx)
+{
+    (void)ctx;
+    pthread_mutex_lock(&g_lock);
+    while (g_head == g_tail) pthread_cond_wait(&g_cond, &g_lock);
+    int a = g_queue[g_head];
+    g_head = (g_head + 1) % 64;
+    pthread_mutex_unlock(&g_lock);
+    return a;
+}
+
+/* UIPressType: 0 up, 1 down, 2 left, 3 right, 4 select, 5 menu, 6 play/pause */
+static void presses_began(id self, SEL cmd, id presses, id event)
+{
+    (void)self; (void)cmd; (void)event;
+    static const int map[7] = { FE_UP, FE_DOWN, FE_LEFT, FE_RIGHT, FE_OK, FE_BACK, FE_MENU };
+    id all = M(presses, "allObjects");
+    long n = ML(all, "count");
+    for (long i = 0; i < n; i++) {
+        long t = ML(MI(all, "objectAtIndex:", i), "type");
+        if (t >= 0 && t < 7) push_action(map[t]);
+    }
+}
+/* swallowed, so Menu never falls through to the system and closes the app */
+static void presses_other(id self, SEL cmd, id presses, id event) { (void)self; (void)cmd; (void)presses; (void)event; }
+
+/* UISwipeGestureRecognizerDirection: 1 right, 2 left, 4 up, 8 down */
+static void swiped(id self, SEL cmd, id rec)
+{
+    (void)self; (void)cmd;
+    long d = ML(rec, "direction");
+    push_action(d == 1 ? FE_RIGHT : d == 2 ? FE_LEFT : d == 4 ? FE_UP : FE_DOWN);
+}
+
+/* ---------------- video ---------------- */
+
+static id g_layer;
+static CGColorSpaceRef g_rgb;
+
+static void free_frame(void *info, const void *data, size_t size) { (void)info; (void)size; free((void *)data); }
+
+static void show_frame(void *img)                       /* on the main thread */
+{
+    id tx = C("CATransaction");
+    M(tx, "begin");
+    MB(tx, "setDisableActions:", true);                 /* no cross-fade between frames */
+    M1(g_layer, "setContents:", img);
+    M(tx, "commit");
+    CGImageRelease(img);
+}
+
+static void tv_present(void *ctx, const uint32_t *px, int w, int h)
+{
+    (void)ctx;
+    size_t bytes = (size_t)w * (size_t)h * 4;
+    void *copy = malloc(bytes);
+    if (!copy) return;
+    memcpy(copy, px, bytes);
+    CGDataProviderRef p = CGDataProviderCreateWithData(NULL, copy, bytes, free_frame);
+    /* XRGB8888 in memory as B, G, R, X: 32-bit little endian, alpha skipped first */
+    CGImageRef img = CGImageCreate((size_t)w, (size_t)h, 8, 32, (size_t)w * 4, g_rgb, (2u << 12) | 6u, p, NULL, false, 0);
+    CGDataProviderRelease(p);
+    if (img) dispatch_async_f(&_dispatch_main_q, img, show_frame);
+}
+
+/* ---------------- sound: 22050 Hz mono from a ring the game thread fills ---------------- */
+
+#define RING (1 << 20)                   /* 47 seconds: the longest tune fits */
+static int16_t g_ring[RING];
+static unsigned g_rhead, g_rtail;                        /* guarded by g_alock */
+static pthread_mutex_t g_alock;
+
+static void tv_audio(void *ctx, const int16_t *s, int n, int rate)
+{
+    (void)ctx; (void)rate;
+    pthread_mutex_lock(&g_alock);
+    for (int i = 0; i < n && g_rtail - g_rhead < RING; i++) g_ring[g_rtail++ % RING] = s[i];
+    pthread_mutex_unlock(&g_alock);
+}
+
+static void fill(void *user, AudioQueueRef q, AudioQueueBuffer *b)
+{
+    (void)user;
+    int16_t *out = b->data;
+    unsigned n = b->capacity / 2;
+    pthread_mutex_lock(&g_alock);
+    for (unsigned i = 0; i < n; i++) out[i] = g_rhead != g_rtail ? g_ring[g_rhead++ % RING] : 0;
+    pthread_mutex_unlock(&g_alock);
+    b->size = n * 2;
+    AudioQueueEnqueueBuffer(q, b, 0, NULL);
+}
+
+static void start_audio(void)
+{
+    AudioStreamBasicDescription f = { 22050.0, 0x6C70636Du /* 'lpcm' */, 4 | 8 /* signed, packed */, 2, 1, 2, 1, 16, 0 };
+    AudioQueueRef q;
+    if (AudioQueueNewOutput(&f, fill, NULL, NULL, NULL, 0, &q) != 0) return;
+    for (int i = 0; i < 3; i++) {
+        AudioQueueBuffer *b;
+        if (AudioQueueAllocateBuffer(q, 2048, &b) == 0) fill(NULL, q, b);
+    }
+    AudioQueueStart(q, NULL);
+}
+
+/* ---------------- the game thread ---------------- */
+
+static char g_game_dir[1024], g_save_dir[1024];
+
+static void *game_thread(void *arg)
+{
+    (void)arg;
+    fe_platform p;
+    memset(&p, 0, sizeof p);
+    p.wait_input = tv_wait;
+    p.present = tv_present;
+    p.text_input = NULL;                                 /* the on-screen keyboard */
+    p.game_dir = g_game_dir;
+    p.save_dir = g_save_dir;
+    p.seed = (unsigned long)time(NULL);
+    p.audio = tv_audio;
+    int r = fe_run(&p);
+    exit(r);
+}
+
+/* ---------------- UIKit ---------------- */
+
+static id g_window, g_vc;
+
+static bool did_finish(id self, SEL cmd, id app, id opts)
+{
+    (void)self; (void)cmd; (void)app; (void)opts;
+    snprintf(g_game_dir, sizeof g_game_dir, "%s/game", MCstr(M(M(C("NSBundle"), "mainBundle"), "resourcePath"), "UTF8String"));
+    snprintf(g_save_dir, sizeof g_save_dir, "%s/Library/Caches/", MCstr(NSHomeDirectory(), "UTF8String"));
+
+    CGRect screen = MRect(M(C("UIScreen"), "mainScreen"), "bounds");
+    g_window = MR(M(C("UIWindow"), "alloc"), "initWithFrame:", screen);
+    g_vc = M(M(C("SOAViewController"), "alloc"), "init");
+    id view = M(g_vc, "view");
+    M1(view, "setBackgroundColor:", M(C("UIColor"), "blackColor"));
+    g_layer = M(view, "layer");
+    M1(g_layer, "setMagnificationFilter:", kCAFilterNearest);
+    M1(g_layer, "setContentsGravity:", kCAGravityResizeAspect);
+    static const long dirs[4] = { 1, 2, 4, 8 };
+    for (int i = 0; i < 4; i++) {
+        id rec = M2(M(C("UISwipeGestureRecognizer"), "alloc"), "initWithTarget:action:", g_vc, S("swiped:"));
+        MI(rec, "setDirection:", dirs[i]);
+        M1(view, "addGestureRecognizer:", rec);
+    }
+    M1(g_window, "setRootViewController:", g_vc);
+    M(g_window, "makeKeyAndVisible");
+
+    g_rgb = CGColorSpaceCreateDeviceRGB();
+    start_audio();
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 16u << 20);         /* the battle code likes its stack */
+    pthread_t t;
+    pthread_create(&t, &attr, game_thread, NULL);
+    return true;
+}
+
+int main(int argc, char **argv)
+{
+    pthread_mutex_init(&g_lock, NULL);
+    pthread_cond_init(&g_cond, NULL);
+    pthread_mutex_init(&g_alock, NULL);
+
+    Class vc = objc_allocateClassPair(C("UIViewController"), "SOAViewController", 0);
+    class_addMethod(vc, S("pressesBegan:withEvent:"), (IMP)presses_began, "v@:@@");
+    class_addMethod(vc, S("pressesEnded:withEvent:"), (IMP)presses_other, "v@:@@");
+    class_addMethod(vc, S("pressesChanged:withEvent:"), (IMP)presses_other, "v@:@@");
+    class_addMethod(vc, S("pressesCancelled:withEvent:"), (IMP)presses_other, "v@:@@");
+    class_addMethod(vc, S("swiped:"), (IMP)swiped, "v@:@");
+    objc_registerClassPair(vc);
+
+    Class del = objc_allocateClassPair(C("UIResponder"), "SOAAppDelegate", 0);
+    class_addMethod(del, S("application:didFinishLaunchingWithOptions:"), (IMP)did_finish, "B@:@@");
+    objc_registerClassPair(del);
+
+    id name = MS(C("NSString"), "stringWithUTF8String:", "SOAAppDelegate");
+    return UIApplicationMain(argc, argv, NULL, name);
+}

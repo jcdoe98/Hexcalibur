@@ -1,0 +1,9 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-tvos ]
+install-name: '/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics'
+current-version: 1
+exports:
+  - targets: [ arm64-tvos ]
+    symbols: [ _CGColorSpaceCreateDeviceRGB, _CGDataProviderCreateWithData, _CGDataProviderRelease, _CGImageCreate, _CGImageRelease ]
+...
