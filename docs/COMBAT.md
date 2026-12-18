@@ -69,6 +69,10 @@ After firing, the firer's ammo or fatigue (roster word 3) drops by field5/2 (lik
 | 7 | status bits: bit 1 = entrenched? bit 2 = shaken/confused? | likely |
 
 `figures(u) = CINT(field0 * hits / field1)` (min 1): a unit's strength scales with damage taken.
+**Correction (from the hand-cleaned code, decomp/clean/HEXWAR/melee.bas):** in melee each
+unit is weighted by w = CINT(hits² / field1), not by figures, and the averages divide by
+the sum of w. Morale is totalled after the blows; a defender's entrenchment adds 50 and
+dispersal takes 50 once (not per figure). A defender only loses 2 moves if it was hurt.
 
 ### 1. Odds and choosing the attack
 `R = (attackers' hits + stacking points) / (defenders' hits + stacking points + 1)`, clamped to 0.01..100 (9ABBh).

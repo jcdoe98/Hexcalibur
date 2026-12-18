@@ -47,6 +47,7 @@ struct soa_battle {
     char map_name[13];
     int ended, retreated;
     int asked;                   /* 8940h: times the computer offered to quit */
+    int contact;                 /* 89F2h: attack strength from moves left, 0 = any */
     int last_fire_hits;          /* 8B38h */
 };
 
@@ -120,41 +121,44 @@ static int terrain_mod(const soa_battle *b, int ax, int ay, int dx, int dy)
     return 2 * (elevation(b, ax, ay) - elevation(b, dx, dy));
 }
 
-/* B4B3h: cost to step from (x,y) in direction dir. -1 blocked, -2 water. */
+/* B4B3h: cost to step from (x,y) in direction dir. -1 blocked, -2 water.
+   The ground and what grows or stands on it are paid for in the hex being LEFT;
+   walls and roads count on the hexside crossed, on both sides of it. k = 100, +20 per
+   grade of the group's pace (4113h). A road (or a town) on the way out makes the step
+   cost base - road + 1. A river or water ahead stops a group without a road. */
 static int step_cost(const soa_battle *b, int x, int y, int dir, int k, int *nxp, int *nyp)
 {
     int nx, ny;
     if (!neighbour(x, y, dir, &nx, &ny)) return -1;
     *nxp = nx; *nyp = ny;
     int t, a, bb;
-    cell_split(b->map[0][ny][nx], &t, &a, &bb);
-    if (t == 0) return -2;
-    int base = (t >= 2 && t <= 4) ? 3 + soa_cint((a + t) * k / 100.0) : 4;
-    int entry = opposite(dir), extra = 0, road_in = 0, road_out = 0;
-    for (int l = 1; l < 4; l++) {
-        cell_split(b->map[l][ny][nx], &t, &a, &bb);
-        int side = (a == entry || bb == entry);
-        if (t >= 1 && t <= 5) extra += soa_cint((a + 1) * k / 200.0 + t / 2);
-        else if (t >= 11 && t <= 13 && side) road_in = imax(road_in, t - 10);
-        else if (t == 6) road_in = imax(road_in, 1);
-        else if (t >= 16 && t <= 18 && side) extra += soa_cint((t - 14) * k / 100.0);
-        else if (t == 19 && side) return -1;
-        else if (t >= 21 && t <= 23) {
-            if (t == 23 && a == 0 && bb == 0) return -2;
-            extra += soa_cint((t - 20) * k / (side ? 150.0 : 100.0));
-        }
-    }
-    for (int l = 1; l < 4; l++) {
+    cell_split(b->map[0][y][x], &t, &a, &bb);
+    int base = (t > 1 && t < 5) ? soa_cint((a + t) * k / 100.0) + 3 : 4;
+    int price = base, road = 0;
+    for (int l = 1; l < 4; l++) {                              /* the hex left */
+        if (!b->map[l][y][x]) continue;
         cell_split(b->map[l][y][x], &t, &a, &bb);
-        int side = (a == dir || bb == dir);
-        if (t >= 11 && t <= 13 && side) road_out = imax(road_out, t - 10);
-        else if (t == 6) road_out = imax(road_out, 1);
-        else if (t >= 16 && t <= 18 && side) extra += soa_cint((t - 14) * k / 50.0);
-        else if (t == 19 && side) return -1;
+        int side = (bb == dir || a == dir);
+        if (t < 6) price += soa_cint((a + 1) * k / 200.0 + t * 0.5);
+        if (t >= 11 && t <= 13 && side) road = imax(t - 10, road);
+        if (t == 6) road = imax(1, road);
+        if (t >= 16 && t <= 18 && road == 0 && side) price += soa_cint((t - 14) * k / 100.0);
+        if (t == 19 && side) return -1;                        /* "Blocked Hexside." */
+        if (t >= 21 && t <= 23) price += soa_cint((t - 20) * k / (side ? 150.0 : 100.0));
     }
-    int road = imin(road_in, road_out);
-    if (road >= 1) return base - road + 1;
-    return base + extra;
+    if (road >= 1) price = base - road + 1;
+    int entry = opposite(dir);
+    for (int l = 1; l < 4; l++) {                              /* the hex entered */
+        cell_split(b->map[l][ny][nx], &t, &a, &bb);
+        int side = (bb == entry || a == entry);
+        if (t == 6) road = imax(1, road);
+        if (side && t >= 11 && t <= 13) road = imax(t - 10, road);
+        if (t >= 16 && t <= 18 && road == 0 && side) price += soa_cint((t - 14) * k / 50.0);
+        if (t == 19 && side) return -1;
+    }
+    /* B93Dh: "These Units cannot move into Water!" */
+    if ((b->map[3][ny][nx] >= 0x1700 || b->map[0][ny][nx] < 0x100) && road == 0) return -2;
+    return price;
 }
 
 /* ---------------- units ---------------- */
@@ -580,9 +584,12 @@ static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced
     group def;
     hex_units(b, tx, ty, att->side, &def, 0);
     if (!def.n || !att->n) return;
-    int ah = 0, as = 0, dh = 0, ds = 0;
-    for (int i = 0; i < att->n; i++) { bunit *u = &b->u[att->idx[i]]; ah += u->hits; as += stat(b, u, 6) * figures(b, u); }
-    for (int i = 0; i < def.n; i++)  { bunit *u = &b->u[def.idx[i]]; dh += u->hits; ds += stat(b, u, 6) * figures(b, u); }
+    /* 9ABBh: each unit counts by its weight w = hits^2 / full hits */
+    #define MW(u) soa_cint((double)(u)->hits * (u)->hits / imax(1, stat(b, (u), 1)))
+    int ah = 0, as = 0, dh = 0, ds = 0, aw = 0, dw = 0;
+    for (int i = 0; i < att->n; i++) { bunit *u = &b->u[att->idx[i]]; ah += u->hits; as += stat(b, u, 6) * MW(u); aw += MW(u); }
+    for (int i = 0; i < def.n; i++)  { bunit *u = &b->u[def.idx[i]]; dh += u->hits; ds += stat(b, u, 6) * MW(u); dw += MW(u); }
+    aw = imax(1, aw); dw = imax(1, dw);
     double R = (double)(ah + as) / (dh + ds + 1);
     if (R > 100) R = 100;
     if (R < 0.01) R = 0.01;
@@ -591,56 +598,68 @@ static void melee(soa_battle *b, group *att, int tx, int ty, int dir, int forced
     int G = b->caution[att->side];
     double a = (24 - G + rnd(b) * 12) / (G + 12) * R;
     int atype;
+    /* the strongest attack allowed comes from the moves left when the group stepped
+       in (Contact, 5A95h): 1, or 2 with more than 2 left, 3 with more than 4 */
+    int cap = b->contact > 0 ? b->contact : 3;
     if (forced) atype = forced;
     else if (a < 0.5 + rnd(b) * 0.5) { b->attempts++; return; }
     else if (a < 1 + rnd(b)) atype = 1;
-    else if (a < 2 + rnd(b)) atype = 2;
-    else atype = 3;
+    else if (a < 2 + rnd(b)) atype = imin(2, cap);
+    else atype = cap;
     static const char *const tname[4] = { "", "Hand", "Charge", "Overrun" };
 
     double aArm = 0, aSk = 0, aPool = 0, dArm = 0, dSk = 0, dPool = 0;
-    int af = 0, df = 0;
-    double aMor = 0, dMor = 0;
-    for (int i = 0; i < att->n; i++) {
+    for (int i = 0; i < att->n; i++) {                       /* 9F76h */
         bunit *u = &b->u[att->idx[i]];
-        int f = figures(b, u); af += f;
+        int w = MW(u);
         int bonus = imin(10 * atype + 20, 10 * (stat(b, u, 10) + atype));
-        aArm += f * (10.0 * stat(b, u, 3) - (b->bless[u->side] + b->prayer[u->side]));
-        aSk += f * (u->morale / 10.0 + stat(b, u, 8) + bonus) - ((u->status & 2) ? 20.0 * f : 0);
+        aArm += w * (10.0 * stat(b, u, 3) - (b->bless[u->side] + b->prayer[u->side]));
+        aSk += w * (u->morale / 10.0 + stat(b, u, 8) + bonus) - ((u->status & 2) ? 20.0 * w : 0);
         aPool += (2 + R) * stat(b, u, 9) * (bonus + 100.0) * u->hits / (500.0 * imax(1, stat(b, u, 1)));
-        aMor += (double)u->morale * f + ((u->status & 1) ? 50.0 * f : 0) - ((u->status & 2) ? 50.0 * f : 0);
     }
     for (int i = 0; i < def.n; i++) {
         bunit *u = &b->u[def.idx[i]];
-        int f = figures(b, u); df += f;
+        int w = MW(u);
         int bonus = imin(10 * atype + 20, 10 * (stat(b, u, 10) + atype));
-        dArm += f * (10.0 * stat(b, u, 3) - (b->bless[u->side] + b->prayer[u->side]));
-        if (u->status & 1) dArm -= 2.0 * f;
-        dSk += f * (u->morale / 10.0 + stat(b, u, 8) + bonus) - ((u->status & 2) ? 20.0 * f : 0);
+        dArm += w * (10.0 * stat(b, u, 3) - (b->bless[u->side] + b->prayer[u->side]));
+        if (u->status & 1) dArm -= 2.0 * w;
+        dSk += w * (u->morale / 10.0 + stat(b, u, 8) + bonus) - ((u->status & 2) ? 20.0 * w : 0);
         dPool += 2.0 * stat(b, u, 9) * (bonus + 100.0) * u->hits / ((100 * R + 200) * imax(1, stat(b, u, 1)));
-        dMor += (double)u->morale * f + ((u->status & 1) ? 50.0 * f : 0) - ((u->status & 2) ? 50.0 * f : 0);
     }
-    aArm /= imax(1, af); aSk /= imax(1, af); aMor /= imax(1, af);
-    dArm /= imax(1, df); dSk /= imax(1, df); dMor /= imax(1, df);
+    aArm = soa_cint(aArm / aw); dArm = soa_cint(dArm / dw);
+    aSk = soa_cint(aSk / aw); dSk = soa_cint(dSk / dw);
     dArm += terrain_mod(b, att->x, att->y, tx, ty);
 
+    /* A510h: blows land; morale is totalled after them (weighted; a defender's
+       entrenchment +50, dispersal -50, once each) */
     int tod = 0, toa = 0;
+    double aMor = 0, dMor = 0;
     for (int i = 0; i < def.n; i++) {
         bunit *u = &b->u[def.idx[i]];
-        double ch = imin(100, soa_cint(aSk - rnd(b) * 80 + dArm + 80));
-        int dmg = soa_cint((double)figures(b, u) / imax(1, df) * aPool * ch / 256);
-        if (dmg > 0) { tod += imin(dmg, u->hits); damage(b, u, dmg, 0); }
-        u->moves = imax(0, u->moves - 2);
+        int w = imax(1, MW(u));
+        double ch = imin(100, soa_cint(80 + dArm + aSk - rnd(b) * 80));
+        int dmg = soa_cint((double)w / dw * aPool * ch / 256);
+        if (dmg > 0) {
+            tod += imin(dmg, u->hits);
+            u->moves = imax(0, u->moves - 2);
+            damage(b, u, dmg, 1);
+        }
+        dMor += (double)u->morale * w;
+        if (u->status & 1) dMor += 50; else if (u->status & 2) dMor -= 50;
     }
     for (int i = 0; i < att->n; i++) {
         bunit *u = &b->u[att->idx[i]];
-        double ch = imin(100, soa_cint(dSk - rnd(b) * 80 + aArm + 60));
-        int dmg = soa_cint((double)figures(b, u) / imax(1, af) * dPool * ch / 256);
-        if (dmg > 0) { toa += imin(dmg, u->hits); damage(b, u, dmg, 0); }
-        if (atype == 1) u->moves = imax(0, u->moves - (stat(b, u, 5) / 2 + 1));
-        else u->moves = imax(0, u->moves - stat(b, u, 5) / 4);
+        int w = imax(1, MW(u));
+        double ch = imin(100, soa_cint(60 + aArm + dSk - rnd(b) * 80));
+        int dmg = soa_cint((double)w / aw * dPool * ch / 256);
+        if (dmg > 0) { toa += imin(dmg, u->hits); damage(b, u, dmg, 1); }
+        aMor += (double)u->morale * w;
+        if (atype > 1) u->moves = imax(0, soa_cint(u->moves - floor(stat(b, u, 5) * 0.25)));
+        else u->moves = imax(0, soa_cint(u->moves - floor(1 + stat(b, u, 5) * 0.5)));
         u->stamina = imax(0, u->stamina - 5 * atype);
     }
+    aMor /= aw; dMor /= dw;
+    #undef MW
     say(b, "%s %s Attack: %d Hits to %s, %d Hits to %s.", b->s->bset.name[att->side], tname[atype],
         tod, b->s->bset.name[def.side], toa, b->s->bset.name[att->side]);
 
@@ -683,12 +702,17 @@ static int supply_units(soa_battle *b, const int *idx, int n, int per, int commi
     int side = b->u[idx[0]].side;
     double chest = b->s->bset.gold[side], total = 0;
     int done = 0;
+    /* B23Eh: the rounds wanted shrink to 9 - ammunition for the first unit that has
+       some left, and stay shrunk for the units after it (the original never resets
+       them). Cost: field 7 x weight (hits^2 / full, at least 1) x rounds / 10. */
     for (int i = 0; i < n; i++) {
         bunit *u = &b->u[idx[i]];
         if (!u->alive || !ally(u->side, side)) continue;
-        int a = imin(per, 9 - u->ammo);
+        if (9 - u->ammo < per) per = 9 - u->ammo;
+        int a = per;
         if (a <= 0) continue;
-        double c = (double)stat(b, u, 7) * figures(b, u) * a / 10.0;
+        int w = imax(1, soa_cint((double)u->hits * u->hits / imax(1, stat(b, u, 1))));
+        double c = (double)stat(b, u, 7) * w * a / 10.0;
         if (c <= 0) continue;
         if (c > chest - total) { if (!done) { if (cost) *cost = c; return SOA_BERR_FUNDS; } continue; }
         total += c;
@@ -924,15 +948,23 @@ static int soa_battle_cast(soa_battle *b, int caster, int n, int tx, int ty)
             }
             say(b, "Pyro: %d Hits.", dealt);
         } else if (!strcmp(nm, "Disintegrate")) {
-            int D = soa_cint(2 * P * rnd(b) + 10);
-            for (int l = 1; l < 4; l++) {   /* walls and blocks up to D/20 high are destroyed */
-                int t = b->map[l][ty][tx] >> 8;
-                if (t >= 16 && t <= 19 && t - 15 <= D / 20) b->map[l][ty][tx] = 0;
+            /* 9781h: short range. D = 10 + 2 P RND; buildings lose D/20 levels and
+               walls D/20 grades (gone if less); the city may lose Structure (4D %, not
+               below 1) and Fortification (3D %); every unit in the hex takes D hits. */
+            int D = soa_cint(10 + rnd(b) * P * 2), q = soa_cint(D / 20.0);
+            for (int l = 3; l >= 1; l--) {
+                int *cell = &b->map[l][ty][tx], t, a2, bb;
+                cell_split(*cell, &t, &a2, &bb);
+                if (t >= 6 && t < 9) *cell = q > a2 ? 0 : (t << 8) - q + a2;
+                if (t >= 16 && t < 19) *cell = t - 16 < q ? 0 : (bb << 4) + ((t - q) << 8) + a2;
             }
             int city = b->s->bset.city;
-            if (city >= 0 && city < SOA_CITIES && (b->map[1][ty][tx] >> 8 == 9 || b->map[2][ty][tx] >> 8 == 9)) {
-                if (rnd(b) * 100 < 4 * D && b->s->t[T_DEVEL][SEC_STRUCT][city] > 0) b->s->t[T_DEVEL][SEC_STRUCT][city]--;
-                if (rnd(b) * 100 < 3 * D && b->s->t[T_DEVEL][SEC_FORT][city] > 0) b->s->t[T_DEVEL][SEC_FORT][city]--;
+            if (city >= 0 && city < SOA_CITIES) {
+                int *st = &b->s->t[T_DEVEL][SEC_STRUCT][city], *fo = &b->s->t[T_DEVEL][SEC_FORT][city];
+                double r1 = rnd(b);
+                if (D * 4 > r1 * 100 && *st > 1) (*st)--;
+                double r2 = rnd(b);
+                if (3 * D > r2 * 100 && *fo > 0) (*fo)--;
             }
             each_in_hex(b, tx, ty, fx_disint, side, D);
             say(b, "Disintegrate: %d Hits.", D);
@@ -1154,14 +1186,40 @@ static void move_costs(soa_battle *b, group *g, int spent, int budget, int force
 
 static void destination(soa_battle *b, const group *g, int G, int tx, int ty, int d, int *gxp, int *gyp);
 
+/* ThreatEstimate (B03Bh): how exposed the group is. Its cover from direction dir
+   (0: none), then every stack within 1 + G/3 hexes, by its strength (FN STACKPTS)
+   over distance + 1: friends add (G + 5) each, enemies (8 - G) x 5, or, for a group
+   running away, take off 10 G. */
+static int threat_estimate(soa_battle *b, const group *g, int G, int dir, int flee)
+{
+    int cover = 0;
+    if (dir) {
+        int nx, ny;
+        if (neighbour(g->x, g->y, dir, &nx, &ny)) cover = terrain_mod(b, nx, ny, g->x, g->y);
+    }
+    double acc = (5.0 - cover + G) * 1000;
+    int r = soa_cint(1 + G / 3.0);
+    for (int y = imax(0, g->y - r); y <= imin(BM - 1, g->y + r); y++)
+        for (int x = imax(0, g->x - r); x <= imin(BM - 1, g->x + r); x++) {
+            int hs = hex_side(b, x, y);
+            if (hs < 0) continue;
+            double sp = (double)stack_points(b, x, y) / (soa_hex_distance(x, y, g->x, g->y) + 1);
+            if (ally(hs, g->side)) acc += (G + 5) * sp;
+            else if (flee) acc -= 10.0 * G * sp;
+            else acc += (8 - G) * 5.0 * sp;
+        }
+    return soa_cint(acc / 1000);
+}
+
 /* MoveUnits for the computer (5159h-5AC1h). Step by step toward the destination,
    re-aimed now and then (a quarter of the steps look for a new target). A step's
    direction wobbles more with each failed try (20 at most); the way just come is
    barred, and early in the hex's orders the two ways beside it too. A frightened
    group (20 - 30 RND above its morale) runs instead, and off the map if it reaches
    the edge. Stepping into an enemy hex is an attack. */
+static int threat_estimate(soa_battle *b, const group *g, int G, int dir, int flee);
 static void ai_move(soa_battle *b, group *g, int G, int mor, int force, int tx, int ty, int reach,
-                    int all_dug_in, int early)
+                    int all_dug_in, int early, int threat)
 {
     int s = g->side, k = group_k(b, g);
     int budget = group_moves(b, g);
@@ -1202,10 +1260,18 @@ static void ai_move(soa_battle *b, group *g, int G, int mor, int force, int tx, 
         if (!hostile && hs >= 0 && hex_weight(b, nx, ny) + group_weight(b, g) > STACK_LIMIT) {
             blocked[dir] = 1; nblocked++; continue;
         }
+        if (G + 10 > d && d > 0 && !flee) {                               /* 5682h */
+            group there = *g; there.x = nx; there.y = ny;
+            int t2 = threat_estimate(b, &there, G, opposite(dir), 0);
+            if (t2 < threat - 5 * (early ? 1 : 2)) { blocked[dir] = 1; nblocked++; continue; }
+            threat = t2;
+        }
         spent += c;
         if (hostile) {                                                     /* contact: attack */
             move_costs(b, g, spent, budget, force);
+            b->contact = 1 + (budget - spent > 2) + (budget - spent > 4);
             melee(b, g, nx, ny, dir, 0);
+            b->contact = 0;
             return;
         }
         for (int i = 0; i < g->n; i++) { bunit *u = &b->u[g->idx[i]]; u->x = nx; u->y = ny; }
@@ -1261,13 +1327,26 @@ static void ai_group(soa_battle *b, group *g)
     int gx, gy;
     destination(b, g, G, tx, ty, d, &gx, &gy);
 
-    int T = 0;   /* threat estimate (B03Bh), approx. */
-    if (dist == 1 && 2 * G - 10 * b->attempts < T + 10 && d <= G / 2 + 5 + 3) {
-        melee(b, g, tx, ty, dir_toward(g->x, g->y, tx, ty), 0);
-        return;
+    /* 47C2h: close to the target, how exposed is the group here? */
+    int T = (G + 10 > d && d > 0) ? threat_estimate(b, g, G, 0, 0) : 0;
+    int supplied = 0;
+    {   /* 47EBh: a missile group (all with a long range, 2+ moves) tops up first */
+        int ml = 29999, mv = 29999;
+        for (int i = 0; i < g->n; i++) { ml = imin(ml, stat(b, &b->u[g->idx[i]], 16)); mv = imin(mv, b->u[g->idx[i]].moves); }
+        if (ml > 0 && mv >= 2) { supply_units(b, g->idx, g->n, 5, 1, NULL); supplied = 1; }
     }
-    /* B213h: the side's first decision of the turn tops up ammunition (5 a unit) */
-    if (!b->opened[s]) { b->opened[s] = 1; supply_units(b, g->idx, g->n, 5, 1, NULL); }
+    {   /* 4873h: threatened with the enemy close: dig in (needs half the moves left and
+           no entrenchment or dispersal yet) */
+        int can = 1;
+        for (int i = 0; i < g->n; i++) {
+            bunit *u = &b->u[g->idx[i]];
+            if (u->moves < stat(b, u, 5) * 0.5 || (u->status & 3)) can = 0;
+        }
+        if (G * 2 - 10 * supplied < T && d > 0 && d <= G * 0.5 + 5 && can) {
+            entrench_units(b, g->idx, g->n);
+            return;
+        }
+    }
     /* 4D22h / 4918h: casters work their spells before anything else */
     if (ai_cast(b, g, 1, tx, ty, mor)) return;
     /* 4918h: Reach = the shortest short range + 0-(5 + G/2). A group that can supply
@@ -1304,7 +1383,7 @@ static void ai_group(soa_battle *b, group *g)
     }
     int force = 50 + rnd(b) * 50 <= (double)stam / g->n && can_force;
     (void)gx; (void)gy;
-    ai_move(b, g, G, mor, force, tx, ty, reach, dug_in, b->attempts < 2);
+    ai_move(b, g, G, mor, force, tx, ty, reach, dug_in, b->attempts < 2, T);
 }
 
 static void destination(soa_battle *b, const group *g, int G, int tx, int ty, int d, int *gxp, int *gyp)
