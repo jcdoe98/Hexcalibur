@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>     <string>en</string>
-	<key>CFBundleDisplayName</key>           <string>Sword of Aragon</string>
+	<key>CFBundleDisplayName</key>           <string>Hexcalibur</string>
 	<key>CFBundleExecutable</key>            <string>SwordOfAragon</string>
 	<key>CFBundleIdentifier</key>            <string>@BUNDLE_ID@</string>
 	<key>CFBundleInfoDictionaryVersion</key> <string>6.0</string>
-	<key>CFBundleName</key>                  <string>Sword of Aragon</string>
+	<key>CFBundleName</key>                  <string>Hexcalibur</string>
 	<key>CFBundlePackageType</key>           <string>APPL</string>
 	<key>CFBundleShortVersionString</key>    <string>@VERSION@</string>
 	<key>CFBundleVersion</key>               <string>@BUILD@</string>

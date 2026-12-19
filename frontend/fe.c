@@ -760,6 +760,7 @@ static void draw_world_classic(app *a)
             if (h.army < 0 || s->f.army[h.army].count <= 0) continue;
             int px, py, w = s->f.types[s->f.army[h.army].unit[0]][19], x0, y0, x1, y1;
             classic_origin(a, x, y, &px, &py);
+            if (a->modern && a->mpack && fe_modern_unit(a, a->mpack, w, px, py, CELL)) continue;
             if (soa_pics_bounds(a->pics, SOA_PIC_UNIT, w, 3, &x0, &y0, &x1, &y1))
                 fe_draw_pic(a, SOA_PIC_UNIT, w, 3, px + (CELL - (x1 - x0) * CK) / 2, py + CELL - 4 - (y1 - y0) * CK, CK);
         }

@@ -6,7 +6,8 @@ Make the modern map's art pack: PNGs in, the game's PAM files out.
 
 PICKS_DIR holds the chosen art as feature_NN.png (a FEATURE.BIN picture's replacement,
 RGBA, at twice the original's size; city pictures without their name plate) and
-tex_NAME.png (64 x 64 tiling ground: grass, water, highland, road, trail, sand). Only
+tex_NAME.png (64 x 64 tiling ground: grass, water, highland, road, trail, sand) and
+unit_NN.png (a UNIT.BIN picture's replacement by class, e.g. 11-15 the rulers). Only
 the files present are used; the game draws the original for anything missing.
 Needs Pillow. The art is made from your own copy of the game, so keep it with your
 game files, not in this repository.
@@ -31,7 +32,7 @@ def main():
     n = 0
     for name in sorted(os.listdir(src)):
         stem, ext = os.path.splitext(name)
-        if ext.lower() != '.png' or not (stem.startswith('feature_') or stem.startswith('tex_')):
+        if ext.lower() != '.png' or not stem.startswith(('feature_', 'tex_', 'unit_')):
             continue
         write_pam(Image.open(os.path.join(src, name)), os.path.join(out, stem + '.pam'))
         n += 1

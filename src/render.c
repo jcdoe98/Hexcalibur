@@ -207,3 +207,18 @@ void soa_render_cells(const int *map, int w, int h, int layers, const soa_pics *
             draw_cell(&wn, p, cells, layers, 1, -1, 0, (x - scroll_x) * 32, (y - scroll_y) * 32 - (x & 1) * 16);
         }
 }
+
+/* the battle map's roads, rivers, walls and spots only, tagged as soa_render_world_overlay */
+void soa_render_cells_overlay(const int *map, int w, int h, int layers, soa_canvas *c, int scroll_x, int scroll_y)
+{
+    if (!map || !c) return;
+    win wn = { c, 175, 1, 0 };
+    for (int i = 0; i < c->w * c->h; i++) c->px[i] = 0;
+    for (int x = scroll_x; x <= scroll_x + 9; x++)
+        for (int y = scroll_y; y <= scroll_y + 5; y++) {
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            int cells[4];
+            for (int l = 0; l <= layers && l < 4; l++) cells[l] = map[(l * h + y) * w + x];
+            draw_cell(&wn, NULL, cells, layers, 1, -1, 0, (x - scroll_x) * 32, (y - scroll_y) * 32 - (x & 1) * 16);
+        }
+}

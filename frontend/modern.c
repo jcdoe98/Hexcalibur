@@ -20,6 +20,7 @@ static const char *const tex_name[T_COUNT] = { "grass", "water", "highland", "ro
 
 struct fe_modern {
     img feature[45];
+    img unit[29];                                     /* UNIT.BIN pictures by class (the high byte); rulers 11-15 so far */
     img tex[T_COUNT];
 };
 
@@ -65,6 +66,10 @@ fe_modern *fe_modern_load(const char *game_dir)
         snprintf(path, sizeof path, "%s/modern/feature_%02d.pam", game_dir, n);
         load_pam(path, &m->feature[n]);
     }
+    for (int n = 1; n < 29; n++) {
+        snprintf(path, sizeof path, "%s/modern/unit_%02d.pam", game_dir, n);
+        load_pam(path, &m->unit[n]);
+    }
     if (!m->tex[T_GRASS].px) { fe_modern_free(m); return NULL; }   /* no pack */
     (void)need;
     return m;
@@ -74,11 +79,13 @@ void fe_modern_free(fe_modern *m)
 {
     if (!m) return;
     for (int n = 0; n < 45; n++) free(m->feature[n].px);
+    for (int n = 0; n < 29; n++) free(m->unit[n].px);
     for (int t = 0; t < T_COUNT; t++) free(m->tex[t].px);
     free(m);
 }
 
 /* ---- drawing into the 640 x 352 window ---- */
+#define WATER 0x2a62b8                              /* until there's a water shader */
 #define MW 640
 #define MH 352
 
@@ -117,8 +124,16 @@ static void ground(const fe_modern *m, uint32_t *out, int t, int explored, int o
                 unsigned hsh = (unsigned)(x + wx) * 73856093u ^ (unsigned)(y + wy) * 19349663u;
                 c = 0x1c1e26 + ((hsh >> 7 & 3) * 0x020202);
             } else {
-                int tt = t == 0 ? T_WATER : t >= 4 ? T_HIGHLAND : T_GRASS;
-                c = tex_at(m, tt, x + wx, y + wy);
+                if (t == 0) c = WATER;                  /* flat for now; no grid: nothing happens on water */
+                else {
+                    /* each cell its own 64 x 64 window of the texture, picked by its place on the map */
+                    const img *tx = &m->tex[t >= 4 && m->tex[T_HIGHLAND].px ? T_HIGHLAND : T_GRASS];
+                    unsigned hsh = (unsigned)(ox * 2 + wx) * 2654435761u ^ (unsigned)(oy * 2 + wy + 4096) * 40503u;
+                    int span_x = tx->w > 64 ? tx->w - 63 : 1, span_y = tx->h > 64 ? tx->h - 63 : 1;
+                    int u0 = (int)(hsh % (unsigned)span_x), v0 = (int)((hsh >> 16) % (unsigned)span_y);
+                    c = tx->px[(v0 + j) % tx->h * tx->w + (u0 + i) % tx->w] & 0xffffff;
+                    if (i == 0 || j == 0) c = shade(c, 55);              /* the grid */
+                }
             }
             out[y * MW + x] = c;
         }
@@ -137,9 +152,14 @@ static void overlay(const fe_modern *m, uint32_t *out, const uint32_t *ov, int w
                     int X = x * 2 + i, Y = y * 2 + j;
                     uint32_t c;
                     switch (lt) {
-                    case 11: case 12: c = tex_at(m, T_TRAIL, X + wx, Y + wy); break;          /* trail, path */
+                    case 11: case 12: {                                                        /* trail, path: tan dirt */
+                        uint32_t d = tex_at(m, T_TRAIL, X + wx, Y + wy);
+                        int l = (int)((d >> 16 & 255) + (d >> 8 & 255) + (d & 255)) / 3;
+                        c = shade(0xc8a878, 70 + l * 40 / 255);
+                        break;
+                    }
                     case 13: c = tex_at(m, T_ROAD, X + wx, Y + wy); break;                    /* road */
-                    case 20: case 21: case 22: case 23: c = tex_at(m, T_WATER, X + wx, Y + wy); break;
+                    case 20: case 21: case 22: case 23: c = WATER; break;
                     case 3: c = shade(tex_at(m, T_TRAIL, X + wx, Y + wy), 70); break;         /* mud */
                     case 4: c = tex_at(m, T_SAND, X + wx, Y + wy); break;                     /* sand */
                     case 5: c = 0xe8f0ff; break;                                              /* ice */
@@ -163,6 +183,15 @@ static void original_2x(const app *a, const fe_modern *m, uint32_t *out, int n, 
     if (ca >= 0) soa_pics_draw_colours(a->pics, SOA_PIC_FEATURE, n, ca, 0, &c, -x0, -y0);
     else soa_pics_draw(a->pics, SOA_PIC_FEATURE, n, 0, &c, -x0, -y0);
     int bank = n >= 33 && n <= 44;
+    if (bank)                                          /* close the dither: a hole between land is land */
+        for (int pass = 0; pass < 2; pass++)
+            for (int j = 1; j < h - 1; j++)
+                for (int i = 1; i < w - 1; i++) {
+                    if (tmp[j * w + i] >> 24) continue;
+                    int lr = (tmp[j * w + i - 1] >> 24) && (tmp[j * w + i + 1] >> 24);
+                    int ud = (tmp[(j - 1) * w + i] >> 24) && (tmp[(j + 1) * w + i] >> 24);
+                    if (lr || ud) tmp[j * w + i] = 0xff000001u;
+                }
     for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++) {
             uint32_t v = tmp[j * w + i];
@@ -171,7 +200,11 @@ static void original_2x(const app *a, const fe_modern *m, uint32_t *out, int n, 
                 for (int di = 0; di < 2; di++) {
                     int X = (x + x0 + i) * 2 + di, Y = (y + y0 + j) * 2 + dj;
                     uint32_t col = v & 0xffffff;
-                    if (bank) col = (col & 0xff00) > 0x8000 && (col >> 16) < 0x80 ? 0xd8c890 : tex_at(m, T_GRASS, X + wx, Y + wy);
+                    if (bank) {
+                        int edge = i == 0 || j == 0 || i == w - 1 || j == h - 1 ? 0
+                                 : !(tmp[j * w + i - 1] >> 24) || !(tmp[j * w + i + 1] >> 24) || !(tmp[(j - 1) * w + i] >> 24) || !(tmp[(j + 1) * w + i] >> 24);
+                        col = edge ? 0xd8c890 : tex_at(m, T_GRASS, X + wx, Y + wy);
+                    }
                     put(out, X, Y, col);
                 }
         }
@@ -190,20 +223,38 @@ static void sprite(const app *a, const fe_modern *m, uint32_t *out, int n, int x
         for (int i = 0; i < s->w; i++) blend(out, X + i, Y + j, s->px[j * s->w + i]);
 }
 
-static void city_plate(app *a, uint32_t *out, int n, int x, int y, int status, const char *name)
+/* the city's own name plate, cut from its FEATURE picture and drawn as the original
+   does, in the holder's colour (ARAGON 0464h): the original's lettering, at twice the size */
+static void city_plate(app *a, uint32_t *out, int n, int x, int y, int status)
 {
     int x0, y0, x1, y1;
     if (!soa_pics_bounds(a->pics, SOA_PIC_FEATURE, n, 0, &x0, &y0, &x1, &y1)) return;
-    int bw = (x1 - x0) * 2, len = (int)strlen(name), tw = len * GFX_CW + 8;
-    int X = (x + x0) * 2 + (bw - tw) / 2;
-    int Y = plate_below(n) ? (y + y1) * 2 - 20 : (y + y0) * 2 + 2;
-    static const uint32_t holder[4] = { 0x55ffff, 0x8c8cff, 0x55ff55, 0xff5555 };   /* yours, vassal, ally, enemy */
-    uint32_t col = holder[status >= 300 ? 3 : status >= 200 ? 2 : status >= 100 ? 1 : 0];
-    gfx g = { out, MW, MH, 0, 0, 0, 0 };
-    gfx_noclip(&g);
-    gfx_fill(&g, X, Y, tw, 18, 0x101014);
-    gfx_box(&g, X, Y, tw, 18, shade(col, 60));
-    gfx_text(&g, X + 4, Y + 1, name, col);
+    int w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 12 || w > 200 || h > 200) return;
+    static uint32_t tmp[200 * 200];
+    memset(tmp, 0, sizeof tmp);
+    soa_canvas c = { tmp, w, h };
+    int ca = status >= 300 ? 4 : status >= 200 ? 2 : status >= 100 ? 9 : 3;
+    soa_pics_draw_colours(a->pics, SOA_PIC_FEATURE, n, ca, 0, &c, -x0, -y0);
+    /* the plate's rows: from its edge, any letter tops, then the rows as wide as the plate
+       (at least 60% of the picture); the building starts where the rows get narrower */
+    int below = plate_below(n), started = 0, rows = 0;
+    for (int k = 0; k < h && k < 16; k++) {
+        int j = below ? h - 1 - k : k, l = w, r = -1;
+        for (int i = 0; i < w; i++) if (tmp[j * w + i] >> 24) { if (i < l) l = i; r = i; }
+        int wide = r - l + 1 >= w * 6 / 10;
+        if (wide) started = 1;
+        else if (started) break;
+        rows = k + 1;
+    }
+    int r0 = below ? h - rows : 0;
+    for (int j = r0; j < r0 + rows; j++)
+        for (int i = 0; i < w; i++) {
+            uint32_t v = tmp[j * w + i];
+            if (!(v >> 24)) continue;
+            for (int dj = 0; dj < 2; dj++)
+                for (int di = 0; di < 2; di++) put(out, (x + x0 + i) * 2 + di, (y + y0 + j) * 2 + dj, v & 0xffffff);
+        }
 }
 
 void fe_modern_render(app *a, const fe_modern *m, uint32_t *out, int sx, int sy)
@@ -233,11 +284,90 @@ void fe_modern_render(app *a, const fe_modern *m, uint32_t *out, int sx, int sy)
                 int st = city >= 0 ? s->v10[ROW_STATUS][city] : 0;
                 if (m->feature[p].px) {
                     sprite(a, m, out, p, px, py);
-                    if (city >= 0) city_plate(a, out, p, px, py, st, s->city_name[city]);
+                    if (city >= 0) city_plate(a, out, p, px, py, st);
                 } else {
                     int ca = city >= 0 ? (st >= 300 ? 4 : st >= 200 ? 2 : st >= 100 ? 9 : 3) : -1;
                     original_2x(a, m, out, p, ca, px, py, wx, wy);
                 }
             }
         }
+}
+
+/* an army's leader on the map: the modern figure for its picture's class, bottom-centred in
+   the cell as the original is; 0 if the pack has none */
+int fe_modern_unit(app *a, const fe_modern *m, int word, int cell_x, int cell_y, int cell)
+{
+    int n = word >> 8 & 255;
+    if (n <= 0 || n >= 29 || !m->unit[n].px) return 0;
+    const img *s = &m->unit[n];
+    int X = cell_x + (cell - s->w) / 2, Y = cell_y + cell - 4 - s->h;
+    for (int j = 0; j < s->h; j++)
+        for (int i = 0; i < s->w; i++) {
+            int x = X + i, y = Y + j;
+            uint32_t v = s->px[j * s->w + i];
+            if ((v >> 24) < 128 || x < 0 || x >= FE_W || y < TOP_H || y >= BAR_Y) continue;
+            a->fb[y * FE_W + x] = v & 0xffffff;
+        }
+    return 1;
+}
+
+/* the battle map in the same way: cells as map[layer][h][w], all seen, no cities */
+void fe_modern_render_cells(app *a, const fe_modern *m, uint32_t *out, const int *map, int w, int h, int layers, int sx, int sy)
+{
+    int wx = sx * 64, wy = sy * 64;
+    for (int i = 0; i < MW * MH; i++) out[i] = 0x1c1e26;
+    for (int x = sx; x <= sx + 9 && x < w; x++)
+        for (int y = sy; y <= sy + 5 && y < h; y++)
+            ground(m, out, map[y * w + x] >> 8 & 255, 1, (x - sx) * 32, (y - sy) * 32 - (x & 1) * 16, wx, wy);
+    static uint32_t ov[320 * 176];
+    soa_canvas c = { ov, 320, 176 };
+    soa_render_cells_overlay(map, w, h, layers, &c, sx, sy);
+    overlay(m, out, ov, wx, wy);
+    for (int x = sx; x <= sx + 9 && x < w; x++)
+        for (int y = sy; y <= sy + 5 && y < h; y++) {
+            int ox = (x - sx) * 32, oy = (y - sy) * 32 - (x & 1) * 16;
+            for (int l = 0; l <= layers; l++) {
+                int lay = l == 0 ? 0 : layers + 1 - l;           /* ground first, then the top layer down */
+                soa_world_pic list[32];
+                int n = soa_cell_pictures(lay, map[(lay * h + y) * w + x], list, 32);
+                for (int k = 0; k < n; k++) {
+                    int p = list[k].pic, px = ox + list[k].x, py = oy + list[k].y;
+                    if (p == 30 && m->feature[29].px) continue;
+                    if (m->feature[p].px) sprite(a, m, out, p, px, py);
+                    else original_2x(a, m, out, p, -1, px, py, wx, wy);
+                }
+            }
+        }
+}
+
+/* teal (the colour the figures are drawn in) turned to a side's colour, keeping the shading:
+   the original's schemes, 0 red, 1 green, 2 magenta, 3 cyan (yours, unchanged) */
+static uint32_t side_tint(uint32_t c, int side)
+{
+    int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+    int mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    if (side == 3 || mx - mn < 40 || r >= g || r >= b) return c;   /* not teal */
+    int v = mx, lo = mn;
+    switch (side & 3) {
+    case 0: return (uint32_t)v << 16 | (uint32_t)lo << 8 | (uint32_t)lo;          /* red */
+    case 1: return (uint32_t)lo << 16 | (uint32_t)v << 8 | (uint32_t)lo;          /* green */
+    default: return (uint32_t)v << 16 | (uint32_t)lo << 8 | (uint32_t)v;          /* magenta */
+    }
+}
+
+/* a battle stack's top unit, standing centred in its cell; 0 if the pack has none */
+int fe_modern_unit_at(app *a, const fe_modern *m, int word, int side, int cell_x, int cell_y, int cell)
+{
+    int n = word >> 8 & 255;
+    if (n <= 0 || n >= 29 || !m->unit[n].px) return 0;
+    const img *s = &m->unit[n];
+    int x = cell_x + (cell - s->w) / 2, y = cell_y + cell - 6 - s->h;
+    for (int j = 0; j < s->h; j++)
+        for (int i = 0; i < s->w; i++) {
+            int X = x + i, Y = y + j;
+            uint32_t v = s->px[j * s->w + i];
+            if ((v >> 24) < 128 || X < 0 || X >= FE_W || Y < TOP_H || Y >= BAR_Y) continue;
+            a->fb[Y * FE_W + X] = side_tint(v & 0xffffff, side);
+        }
+    return 1;
 }

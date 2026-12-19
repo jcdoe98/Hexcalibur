@@ -445,6 +445,9 @@ void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int 
 /* the same window's roads, rivers, walls and spots only, on a clear canvas; each drawn
    pixel holds its layer type in bits 8-15 and its fill pattern bit in bit 0 */
 void soa_render_world_overlay(const soa_state *s, soa_canvas *c, int scroll_x, int scroll_y);
+void soa_render_cells_overlay(const int *map, int w, int h, int layers, soa_canvas *c, int scroll_x, int scroll_y);
+/* the FEATURE pictures one cell value puts in its 32 x 32 cell (layer 0 ground, 1.. above), x/y within the cell */
+int  soa_cell_pictures(int layer, int cell, soa_world_pic *out, int max);
 /* the same for any map held as map[layer][h][w] (a battle: 3 layers, 24 x 24) */
 void soa_render_cells(const int *map, int w, int h, int layers, const soa_pics *p, soa_canvas *c,
                       int scroll_x, int scroll_y);

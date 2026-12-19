@@ -101,6 +101,9 @@ typedef struct fe_modern fe_modern;
 fe_modern *fe_modern_load(const char *game_dir);
 void fe_modern_free(fe_modern *m);
 void fe_modern_render(app *a, const fe_modern *m, uint32_t *out, int scroll_x, int scroll_y);   /* 640 x 352 */
+int  fe_modern_unit(app *a, const fe_modern *m, int word, int cell_x, int cell_y, int cell);
+int  fe_modern_unit_at(app *a, const fe_modern *m, int word, int side, int cell_x, int cell_y, int cell);
+void fe_modern_render_cells(app *a, const fe_modern *m, uint32_t *out, const int *map, int w, int h, int layers, int scroll_x, int scroll_y);
 
 /* units_ui.c: the army screen and unit menu (ARAGON 2F82h) */
 void fe_army_screen(app *a, int army);

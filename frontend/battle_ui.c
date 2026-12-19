@@ -259,6 +259,17 @@ static void draw_units(bui *bu, int x, int y)
         /* DRAWUNIT (WINDOW 2AE6h): up to 8 of the stack, drawn last to first, unit k of m at
            x + CINT(7 * (1 - k / (m + 1))), y - 16 + 16 * (an unassigned variable, so 0) - 1 */
         int m = n < 8 ? n : 8;
+        if (bu->a->modern && bu->a->mpack &&                /* the top unit's modern figure, and a count */
+            fe_modern_unit_at(bu->a, bu->a->mpack, u.icon, u.side, ox, oy, CELL)) {
+            if (n > 1) {
+                char t[8];
+                snprintf(t, sizeof t, "%d", n);
+                int tw = (int)strlen(t) * GFX_CW + 4;
+                gfx_fill(g, ox + CELL - tw - 2, oy + 2, tw, 16, 0x101014);
+                gfx_text(g, ox + CELL - tw, oy + 2, t, 0xffffff);
+            }
+            m = 0;                                          /* the original figures are skipped */
+        }
         for (int k = m; k >= 1; k--) {
             soa_bunit_info v;
             soa_battle_unit(bu->b, ids[k - 1], &v);
@@ -293,6 +304,37 @@ static void draw_units(bui *bu, int x, int y)
 }
 
 /* in the classic view the side panel gives way to the map: one line about the hex */
+/* the modern unit card: the stack under the cursor, as bars */
+static void bar(gfx *g, app *a, int x, int y, const char *label, int v, int max, uint32_t c, const char *txt)
+{
+    fe_text(a, x, y, C_DIM, "%s", label);
+    int w = 96, f = max > 0 ? (v < 0 ? 0 : v > max ? max : v) * w / max : 0;
+    gfx_fill(g, x + 56, y + 4, w, 8, 0x202430);
+    gfx_fill(g, x + 56, y + 4, f, 8, c);
+    fe_text(a, x + 160, y, C_TEXT, "%s", txt);
+}
+
+static void unit_card(bui *bu)
+{
+    app *a = bu->a;
+    gfx *g = &a->g;
+    int ids[64], n = units_here(bu, bu->cx, bu->cy, ids, 64, 0);
+    if (n <= 0 || !visible(bu, bu->cx, bu->cy)) return;
+    soa_bunit_info u;
+    if (soa_battle_unit(bu->b, ids[0], &u)) return;
+    int lines = 4 + (u.can_fire ? 1 : 0), w = 236, h = 20 + lines * 16, x = 4, y = BAR_Y - h - 4;
+    gfx_fill(g, x, y, w, h, 0x161a24);
+    gfx_box(g, x, y, w, h, u.side == 3 ? 0x55ffff : is_ally(u.side, 3) ? 0x55ff55 : 0xff5555);
+    fe_text(a, x + 6, y + 3, u.side == 3 ? 0x55ffff : is_ally(u.side, 3) ? 0x55ff55 : 0xff7060, "%.18s%s", u.name, n > 1 ? "  +more" : "");
+    char t[32];
+    int yy = y + 20;
+    snprintf(t, sizeof t, "%d", u.men);           bar(g, a, x + 6, yy, "Men", u.men, u.men > 0 ? u.men : 1, 0x8890b0, t); yy += 16;
+    snprintf(t, sizeof t, "%d/%d", u.hits, u.max_hits); bar(g, a, x + 6, yy, "Hits", u.hits, u.max_hits, 0x60d060, t); yy += 16;
+    snprintf(t, sizeof t, "%d", u.morale);        bar(g, a, x + 6, yy, "Morale", u.morale, 100, u.morale < 30 ? 0xff6050 : 0xe0c050, t); yy += 16;
+    snprintf(t, sizeof t, "%d/%d", u.moves, u.max_moves); bar(g, a, x + 6, yy, "Moves", u.moves, u.max_moves, 0x60a0ff, t); yy += 16;
+    if (u.can_fire) { snprintf(t, sizeof t, "%d", u.ammo); bar(g, a, x + 6, yy, "Ammo", u.ammo, 20, 0xd0a060, t); }
+}
+
 static void draw_classic_bar(bui *bu)
 {
     gfx *g = &bu->a->g;
@@ -308,6 +350,8 @@ static void draw_classic_bar(bui *bu)
                    soa_battle_elevation(bu->b, bu->cx, bu->cy));
 }
 
+static void reach_map(bui *bu, unsigned char *out);
+
 static void draw_battle(app *a)
 {
     bui *bu = a->bg_ctx;
@@ -320,7 +364,8 @@ static void draw_battle(app *a)
     fe_text(a, 6, 1, C_HI, "Turn %d", in.turn);
     fe_text(a, 80, 1, C_TEXT, "%s", in.map ? in.map : "");
     int foe = in.vp[0] + in.vp[2], you = in.vp[1] + in.vp[3];
-    fe_text(a, 220, 1, C_TEXT, "VP you %d  foe %d", you, foe);
+    if (bu->classic && a->modern) fe_text(a, 200, 1, you >= 50 ? C_GOOD : C_TEXT, "VP you %d / 50  foe %d", you, foe);
+    else fe_text(a, 220, 1, C_TEXT, "VP you %d  foe %d", you, foe);
     fe_text(a, 400, 1, C_TEXT, "War chest %.0f", in.gold[3]);
     if (bu->classic && bu->a->pics) {   /* HEXWAR's own map drawing (DRAWHEX), twice the size */
         fe_window_follow(&bu->win, bu->cx, bu->cy, BM - 1, BM - 1);
@@ -330,9 +375,34 @@ static void draw_battle(app *a)
         soa_canvas c = { win, 320, 176 };
         int sx, sy;
         classic_scroll(bu, &sx, &sy);
-        soa_render_cells(&cells[0][0][0], BM, BM, 3, bu->a->pics, &c, sx, sy);
         gfx_clip(g, 0, TOP_H, FE_W, BAR_Y - TOP_H);
-        for (int j = 0; j < 176; j++) for (int i = 0; i < 320; i++) gfx_fill(g, i * CK, TOP_H + j * CK, CK, CK, win[j * 320 + i] & 0xffffff);
+        if (a->modern && a->mpack) {                   /* the same map, the modern art */
+            static uint32_t mw[640 * 352];
+            fe_modern_render_cells(a, a->mpack, mw, &cells[0][0][0], BM, BM, 3, sx, sy);
+            for (int j = 0; j < 352 && TOP_H + j < BAR_Y; j++) memcpy(a->fb + (TOP_H + j) * FE_W, mw + j * 640, 640 * sizeof *mw);
+        } else {
+            soa_render_cells(&cells[0][0][0], BM, BM, 3, bu->a->pics, &c, sx, sy);
+            for (int j = 0; j < 176; j++) for (int i = 0; i < 320; i++) gfx_fill(g, i * CK, TOP_H + j * CK, CK, CK, win[j * 320 + i] & 0xffffff);
+        }
+        if (a->modern && (bu->mode == M_MOVE || bu->mode == M_FORCE)) {   /* where they can get to */
+            static unsigned char reach[BM * BM];
+            reach_map(bu, reach);
+            for (int y = sy; y < sy + 6 && y < BM; y++)
+                for (int x = sx; x < sx + 10 && x < BM; x++) {
+                    int r = reach[y * BM + x];
+                    if (!r) continue;
+                    int ox, oy;
+                    origin(bu, x, y, &ox, &oy);
+                    uint32_t tint = r == 1 ? 0xffd860 : 0xff8030;
+                    for (int j = 2; j < CELL - 1; j++)
+                        for (int i = 2; i < CELL - 1; i++) {
+                            int X = ox + i, Y = oy + j;
+                            if (X < 0 || X >= FE_W || Y < TOP_H || Y >= BAR_Y) continue;
+                            uint32_t *p = &a->fb[Y * FE_W + X];
+                            *p = ((*p & 0xfefefe) >> 1) + ((tint & 0xfefefe) >> 1);
+                        }
+                }
+        }
         for (int y = sy; y < sy + 6 && y < BM; y++) for (int x = sx; x < sx + 10 && x < BM; x++) draw_units(bu, x, y);
         if ((bu->mode == M_MOVE || bu->mode == M_FORCE) && bu->pathn > 1)
             for (int i = 1; i < bu->pathn; i++) {
@@ -348,6 +418,7 @@ static void draw_battle(app *a)
         gfx_box(g, ox + 1, oy + 1, CELL - 2, CELL - 2, cc);
         gfx_noclip(g);
         draw_classic_bar(bu);
+        if (a->modern) unit_card(bu);
         return;
     }
     gfx_clip(g, 0, TOP_H, PANEL_X, MAP_VH);
@@ -513,6 +584,41 @@ static void plan_route(bui *bu, int force)
     int spent = 0, steps = 0;
     for (int i = 1; i < bu->pathn && spent < budget; i++, steps++) spent = dist[bu->path[i]];
     bu->budget = steps;
+}
+
+/* every hex the selected units can reach this turn: 1 within their moves, 2 only by
+   force march (x1.5), 0 not at all. A step is allowed while what's spent is under the budget. */
+static void reach_map(bui *bu, unsigned char *out)
+{
+    enum { N = BM * BM };
+    static int dist[N], done[N];
+    int sx, sy;
+    memset(out, 0, N);
+    if (!group_hex(bu, &sx, &sy)) return;
+    int budget = group_moves(bu), force = budget * 3 / 2;
+    for (int i = 0; i < N; i++) { dist[i] = 1 << 29; done[i] = 0; }
+    dist[sy * BM + sx] = 0;
+    for (;;) {
+        int u = -1;
+        for (int i = 0; i < N; i++) if (!done[i] && dist[i] < (1 << 29) && (u < 0 || dist[i] < dist[u])) u = i;
+        if (u < 0) break;
+        done[u] = 1;
+        if (dist[u] >= force) continue;                  /* no step starts from here */
+        int ux = u % BM, uy = u / BM;
+        if (u != sy * BM + sx && enemies_at(bu, ux, uy)) continue;
+        for (int d = 1; d <= 6; d++) {
+            int nx, ny;
+            if (!soa_hex_neighbour(ux, uy, d, &nx, &ny)) continue;
+            int c = soa_battle_step_cost_from(bu->b, bu->sel, bu->nsel, ux, uy, d);
+            if (c < 0) continue;
+            if (c == 0) c = 1;
+            int v = ny * BM + nx;
+            if (dist[u] + c < dist[v]) dist[v] = dist[u] + c;
+            unsigned char r = dist[u] < budget ? 1 : 2;
+            if (!out[v] || r < out[v]) out[v] = r;
+        }
+    }
+    out[sy * BM + sx] = 0;
 }
 
 /* ---- picking units ---- */
