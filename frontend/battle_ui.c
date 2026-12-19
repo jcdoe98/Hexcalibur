@@ -767,6 +767,7 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
     bui *bu = &g_bui;
     memset(bu, 0, sizeof *bu);
     bu->a = a; bu->s = s; bu->d = d;
+    bu->classic = a->classic;                    /* battles open in the world map's view */
     bu->io = a->io;
     bu->io.user = bu;
     bu->io.text = b_text;

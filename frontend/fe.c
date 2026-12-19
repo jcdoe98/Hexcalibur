@@ -438,11 +438,24 @@ static int on_battle(void *u, soa_state *s, const soa_data *d, soa_battle_result
     return fe_battle((app *)u, s, d, res);
 }
 
-/* ---- the world map ---- */
+/* ---- the world map ----
+   The overview is drawn at 1x into its own buffer, the whole map at once, and shown at
+   WZ times the size through the window left of the panel, scrolled to keep the cursor in
+   view. Hex positions below are in that buffer. */
+#define WZ 2
+#define WPAD 4
+#define WBUF_W (WPAD * 2 + SOA_MAP_W * HEX_DX + HEX_W - HEX_DX)
+#define WBUF_H (WPAD * 2 + SOA_MAP_H * HEX_H + HEX_H / 2)
+#define W_PANEL_X 456                               /* the panel is narrower than the battle screen's */
+#define W_VIEW_W (W_PANEL_X / WZ)                   /* the window, in buffer pixels */
+#define W_VIEW_H ((BAR_Y - TOP_H) / WZ)
+static uint32_t g_wbuf[WBUF_W * WBUF_H];
+
 static void hex_origin(const app *a, int x, int y, int *ox, int *oy)
 {
-    *ox = MAP_X + x * HEX_DX;
-    *oy = MAP_Y + y * HEX_H + ((x & 1) ? 0 : HEX_H / 2) - a->scroll;
+    (void)a;
+    *ox = WPAD + x * HEX_DX;
+    *oy = WPAD + y * HEX_H + ((x & 1) ? 0 : HEX_H / 2);
 }
 
 static void hex_center(const app *a, int x, int y, int *px, int *py)
@@ -643,9 +656,9 @@ static int dir_between(int x, int y, int nx, int ny)
 static void draw_panel(app *a)
 {
     soa_state *s = a->s;
-    int x = PANEL_X + 4, y = TOP_H + 6;
-    gfx_fill(&a->g, PANEL_X, TOP_H, FE_W - PANEL_X, BAR_Y - TOP_H, C_PANEL);
-    gfx_fill(&a->g, PANEL_X, TOP_H, 1, BAR_Y - TOP_H, C_FRAME);
+    int x = W_PANEL_X + 4, y = TOP_H + 6;
+    gfx_fill(&a->g, W_PANEL_X, TOP_H, FE_W - W_PANEL_X, BAR_Y - TOP_H, C_PANEL);
+    gfx_fill(&a->g, W_PANEL_X, TOP_H, 1, BAR_Y - TOP_H, C_FRAME);
     soa_hex_info h;
     soa_world_hex(s, a->cx, a->cy, &h);
     fe_text(a, x, y, C_HI, "%s", soa_hex_kind_name(h.kind)); y += 16;
@@ -664,7 +677,7 @@ static void draw_panel(app *a)
         for (int l = 0; l < 2; l++)
             if (h.feature[l] && *soa_terrain_name(1, h.feature[l]))
                 n += snprintf(t + n, sizeof t - (size_t)n, " %s", soa_terrain_name(1, h.feature[l]));
-        fe_text(a, x, y, C_DIM, "%.30s", t); y += 16;
+        fe_text(a, x, y, C_DIM, "%.22s", t); y += 16;
     }
     fe_text(a, x, y, C_DIM, "Hex %d,%d", a->cx, a->cy); y += 22;
     if (h.army >= 0) {
@@ -681,7 +694,7 @@ static void draw_panel(app *a)
         y = BAR_Y - 40;
         int ai = leader_army(a);
         int left = ai >= 0 ? soa_world_moves_left(s, ai) : 0;
-        if (a->pathn > 1) fe_text(a, x, y, C_HI, "Route cost %d (moves %d)", a->path_cost, left);
+        if (a->pathn > 1) fe_text(a, x, y, C_HI, "Cost %d, moves %d", a->path_cost, left);
         else fe_text(a, x, y, C_BAD, "No route");
     }
 }
@@ -777,8 +790,11 @@ static void draw_world(app *a)
                                                        : "OK: orders for this hex   MENU: game menu");
         return;
     }
-    /* the map */
-    gfx_clip(g, 0, TOP_H, PANEL_X, MAP_VH);
+    /* the map, into its buffer */
+    gfx screen = a->g;
+    a->g.px = g_wbuf; a->g.w = WBUF_W; a->g.h = WBUF_H;
+    gfx_noclip(g);
+    gfx_fill(g, 0, 0, WBUF_W, WBUF_H, C_BG);
     for (int y = 0; y < SOA_MAP_H; y++) for (int x = 0; x < SOA_MAP_W; x++) draw_hex_fill(a, x, y);
     for (int y = 0; y < SOA_MAP_H; y++) for (int x = 0; x < SOA_MAP_W; x++) draw_hex_lines(a, x, y, 0);
     for (int y = 0; y < SOA_MAP_H; y++) for (int x = 0; x < SOA_MAP_W; x++) draw_hex_lines(a, x, y, 1);
@@ -802,6 +818,13 @@ static void draw_world(app *a)
     hex_origin(a, a->cx, a->cy, &ox, &oy);
     gfx_hex_outline(g, ox, oy, 0xffffff);
     gfx_hex_outline(g, ox - 1, oy, 0xffffff);
+    /* ... and onto the screen at WZ times the size */
+    a->g = screen;
+    for (int y = 0; y < W_VIEW_H * WZ; y++) {
+        const uint32_t *src = g_wbuf + (size_t)(a->scroll + y / WZ) * WBUF_W + a->scroll_x;
+        uint32_t *dst = a->fb + (size_t)(TOP_H + y) * FE_W;
+        for (int x = 0; x < W_VIEW_W * WZ; x++) dst[x] = src[x / WZ];
+    }
     gfx_noclip(g);
     draw_panel(a);
     /* bottom bar */
@@ -813,13 +836,16 @@ static void draw_world(app *a)
 
 static void keep_cursor_visible(app *a)
 {
-    int ox, oy;
+    int ox, oy, m = HEX_H;                             /* keep a hex of map around it */
     hex_origin(a, a->cx, a->cy, &ox, &oy);
-    if (oy < TOP_H + 8) a->scroll -= TOP_H + 8 - oy;
-    if (oy + HEX_H > BAR_Y - 8) a->scroll += oy + HEX_H - (BAR_Y - 8);
-    int maxs = MAP_PX_H - MAP_VH;
-    if (a->scroll > maxs) a->scroll = maxs;
+    if (oy - m < a->scroll) a->scroll = oy - m;
+    if (oy + HEX_H + m > a->scroll + W_VIEW_H) a->scroll = oy + HEX_H + m - W_VIEW_H;
+    if (ox - m < a->scroll_x) a->scroll_x = ox - m;
+    if (ox + HEX_W + m > a->scroll_x + W_VIEW_W) a->scroll_x = ox + HEX_W + m - W_VIEW_W;
+    if (a->scroll > WBUF_H - W_VIEW_H) a->scroll = WBUF_H - W_VIEW_H;
+    if (a->scroll_x > WBUF_W - W_VIEW_W) a->scroll_x = WBUF_W - W_VIEW_W;
     if (a->scroll < 0) a->scroll = 0;
+    if (a->scroll_x < 0) a->scroll_x = 0;
 }
 
 static void cursor_to(app *a, int x, int y)
@@ -1170,7 +1196,7 @@ static int game_menu(app *a)
     int sel = fe_choose_simple(a, "GAME", opt, no, 0);
     int k = sel < 0 ? G_BACK : act[sel];
     if (k == G_INFO) { information_menu(a); return 0; }
-    if (k == G_MAP) { a->classic = !a->classic; a->win.init = 0; return 0; }
+    if (k == G_MAP) { a->classic = !a->classic; a->win.init = 0; keep_cursor_visible(a); return 0; }
     if (k == G_SOUND) { a->sound = !a->sound; fe_chirp(a); return 0; }
     if (k == 0) { { fe_errbeep(a); if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); } }
     else if (k == 1) {
@@ -1294,6 +1320,7 @@ int fe_run(const fe_platform *p)
     char err[256];
     a->pics = soa_pics_load(p->game_dir);       /* optional: shapes are drawn without them */
     a->sound = 1;
+    a->classic = a->pics != NULL;               /* the original's map first; the overview from the menu */
     a->pic_file = SOA_PIC_FEATURE;
     a->d = soa_data_load(p->game_dir, err, sizeof err);
     if (!a->d) {

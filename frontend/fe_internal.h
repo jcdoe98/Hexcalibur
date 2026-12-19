@@ -46,7 +46,7 @@ typedef struct app {
     soa_state *s;
     soa_io io;
     int quit, in_game;
-    int cx, cy, scroll;
+    int cx, cy, scroll, scroll_x;   /* the overview's scroll, in its own (1x) pixels */
     fe_window win;              /* the classic map's scroll position */
     char status[96];
     /* text from the core, shown in the next dialog */
