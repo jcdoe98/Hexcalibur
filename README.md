@@ -76,6 +76,35 @@ The core reads **your own original game files** at runtime and contains no game 
 - **The whole unit design calculator:** hits, combat fields, missile ranges, stacking,
   movement and ability bits for every class and piece of equipment
 
+## Since draft 11 (bullets for the author to write up)
+- App name on the Apple TV: Hexcalibur (bundle id unchanged)
+- Apple TV build: Xcode-only script, tools/build_tvos_ipa_xcode.sh GAME_DIR [OUT.ipa]
+- Apple TV sound: audio session set up; the original's sounds restored
+  - title: fanfare, 3.4 s rest, answering phrase (SWORD 5981h), rest, chirp
+  - ERRBEEP on dismissed dialogs (PRINTWAIT/PRINTERROR) and before End Month
+  - CHIRP on warnings (deaths, attrition, No Movement Remaining), end of a march,
+    Sound On, each battle order
+  - not done: the computer's melee chirps during enemy turns
+- World map views: Classic (the original's map, default), Modern, Overview
+  - Overview: hexes at 2x, scrolls both ways, narrower side panel
+- Modern Map (needs a "modern" folder in the game folder)
+  - layout, roads, rivers, fog from the original's drawing code; only the art changes
+  - ground textures per cell, grid lines on land, flat blue water, solid shores
+  - tan trails and paths, cobble roads
+  - modern city pictures; names are each city's original plate, holder's colour
+  - the ruler's army shows a modern figure (one per class)
+- Modern battles (in Modern mode)
+  - same art on the battle map
+  - modern unit figures per picture class, teal recoloured to each side, stack count
+  - unit card: men, hits, morale, moves, ammo
+  - reachable hexes tinted while moving: yellow in moves, orange by force march (untested)
+  - VP shown against the 50 needed to take a city
+- Art pack tools
+  - tools/modern_pack.py: PNGs (feature_NN, unit_NN, tex_NAME) to the game's PAM files
+  - the pack loads only after the original game files have loaded
+  - current art is placeholder
+- Linux: docs/LINUX.md (untested)
+
 ## Not in yet
 - Monster looting in city battles (see BATTLES.md)
 - A few script variable kinds (32 and up) read as 0
