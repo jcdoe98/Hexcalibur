@@ -108,6 +108,8 @@ The core reads **your own original game files** at runtime and contains no game 
   - the pack loads only after the original game files have loaded
   - current art is placeholder
 - Linux: docs/LINUX.md (untested)
+- decomp/ moved to a separate private repo (jcdoe98/Hexcalibur-decomp), removed from this
+  repo's history; decomp/... paths in docs and comments refer to it
 
 ## Not in yet
 - Monster looting in city battles (see BATTLES.md)

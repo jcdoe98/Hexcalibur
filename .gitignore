@@ -22,3 +22,7 @@ decoded_text/
 third_party/
 build/
 build-*/
+
+# The decompile lives in the private repo jcdoe98/Hexcalibur-decomp
+decomp/
+.DS_Store
