@@ -195,16 +195,16 @@ Game files: tvOS apps can't browse the file system, so bundle a folder the user 
 ## Known questions to check against the original
 - **Easy difficulty:** SWORD.EXE appears to have a math problem with the easy difficulty, which accidentally sets certain enemies to difficulty 0.  They are manually set to 2 for now.
 - **Weather and agriculture:** SWORD.EXE did not apply weather effects to agriculture areas.  This has been fixed; set `SOA_FIX_WEATHER_AGRIC to 0 for the original behavior.
-- **Conscription unrest:** the morale/loyalty hit is multiplied by an undeclared variable, so originally conscripting cost no mood. Kept that way; `SOA_CONSCRIPT_UNREST` (e.g. 1) turns the formula on.
 - **Morale above 100:** nothing in the traced code caps it, so it can run past 100.
 - **Variables nothing sets:** several variables are never assigned.  QuickBASIC treats these as 0.  For example, the favoured-class XP bonus is never assigned, and probably never did anything.
+  - **Conscription unrest:** the morale/loyalty hit is multiplied by an undeclared variable, so originally conscripting cost no mood. Kept that way; `SOA_CONSCRIPT_UNREST` (e.g. 1) turns the formula on.
+  - **Template levels:** units 125-159 come out at level 0 because their XP is multiplied by
+    a variable nothing sets (8BA2h), whatever their names say ("Cav-10").
 - **Army location:** city row 10 holds x * 100 + y (checked against ARAGON.HTZ, where
   Aladda sits at 6,7). 
 - **Morale lost to hits:** the original uses a stale temporary, which sends morale to the
   floor after almost any hit (a known annoyance at the time). The port uses a tenth of the
   percentage of hits lost; `SOA_LITERAL_MORALE_HIT` restores the original.
-- **Template levels:** units 125-159 come out at level 0 because their XP is multiplied by
-  a variable nothing sets (8BA2h), whatever their names say ("Cav-10").
 - **Year 907 ending:** the original ends after year 907, but because it counts from 0, it never gets there.  The code was not ported.
 - **Starting moves:** the first month's moves are set at the new game (the army phase
   normally sets them); where the original does this isn't traced.
