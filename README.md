@@ -78,8 +78,6 @@ The core reads **your own original game files** at runtime and contains no game 
 
 ## Not in yet
 - Monster looting in city battles (see BATTLES.md)
-- The original's pictures and icons (CITY.BIN, UNIT.BIN and friends aren't decoded yet;
-  the front end draws its own)
 - A few script variable kinds (32 and up) read as 0
 
 ## Build and run (desktop)
