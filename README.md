@@ -1,16 +1,18 @@
-# Sword of Aragon — reimplementation, draft 11
+# Hexcalibur — reimplementation, draft 11
 
-A portable C99 core for SSI's *Sword of Aragon* (1989), built from the
-reverse-engineering notes (SCRIPT_FORMAT.md, GAME_STATE.md, ECONOMY.md and friends).
+Hexcalibur is a portable C99 core for SSI's *Sword of Aragon* (1989), built from the
+reverse-engineering notes (SCRIPT_FORMAT.md, GAME_STATE.md, ECONOMY.md, ktl).
 The core reads **your own original game files** at runtime and contains no game data.
 
 ## What works in this draft
-- Loads the original files: SWORD.EXE (its DATA statements) and the nine script files
-- New game exactly as SWORD.EXE builds it (start date April 871, 6500 GP, all 20 cities)
-- The event script interpreter: text, chronicle, menus, switches, skips, restarts,
-  variable writes, city selection, WEATHER effects on all your cities
-- The full end-of-month sequence: mood, development, seasonal production, taxes,
-  food, trade, storage, spoilage, recruits, population, vassal tribute, gold
+- The entire game should be playable.  The game has been tested on macOS and tvOS, theoretically it should build on Linux and iOS.  Windows and Android to come.
+- Coming soon:
+    - Better button mapping
+    - No more redundant overview map
+    - PSone style “modern map,” complete with all new (optional) artwork
+    - “Modern map” option for battles
+    - A proper tutorial mode and in-game help menu
+
 - **New in draft 11: the unit menu on screen.** "Army" on a hex opens the army screen:
   every unit with class, men, level and moves, and the chosen one's hits, upkeep and gear.
   With your ruler there you get the original's orders: Make (class, how many recruits, a
