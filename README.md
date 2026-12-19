@@ -193,34 +193,19 @@ Game files: tvOS apps can't browse the file system, so bundle a folder the user 
     frontend/plat_headless.c  no window: scripted keys and screenshots, for tests
 
 ## Known questions to check against the original
-- **Easy difficulty:** SWORD.EXE multiplies cost factors and people-per-level by
-  (difficulty + 3) \ 5 using integer division. Read literally, Easy (1) zeroes them and
-  stops all development. Average (2) is the default here until this is checked.
-- **Weather and agriculture:** the original applies WEATHER changes to every city you own,
-  but leaves out operand kind 0 (Agriculture). This draft includes it
-  (`SOA_FIX_WEATHER_AGRIC`, set it to 0 for the original behaviour).
-- **The '#' placeholder** in messages is filled with the last amount a script changed.
-- **Conscription unrest:** the morale/loyalty hit is multiplied by a variable nothing sets
-  (8EB6h), so as compiled conscripting costs no mood. Kept that way; `SOA_CONSCRIPT_UNREST`
-  (e.g. 1) turns the formula on.
+- **Easy difficulty:** SWORD.EXE appears to have a math problem with the easy difficulty, which accidentally sets certain enemies to difficulty 0.  They are manually set to 2 for now.
+- **Weather and agriculture:** SWORD.EXE did not apply weather effects to agriculture areas.  This has been fixed; set `SOA_FIX_WEATHER_AGRIC to 0 for the original behavior.
+- **Conscription unrest:** the morale/loyalty hit is multiplied by an undeclared variable, so originally conscripting cost no mood. Kept that way; `SOA_CONSCRIPT_UNREST` (e.g. 1) turns the formula on.
 - **Morale above 100:** nothing in the traced code caps it, so it can run past 100.
-- **Attrition divisor:** the original divides by the level in 8BEAh, which holds the
-  previous unit's level (the calculator runs after each unit). Kept as compiled.
-- **Join's new level** is computed from Reinforce's leftover count (8C68h) in the
-  original; the joining unit's men are used here.
-- **Variables nothing sets:** several singles are never assigned anywhere (most likely
-  misspelt names, which QuickBASIC quietly creates as 0). They're treated as 0:
-  - 8BA2h/8EB6h, in character hits and bows;
-  - 8BAAh/8EBEh, the favoured-class XP bonus and fixed-type field 17.
+- **Variables nothing sets:** several variables are never assigned.  QuickBASIC treats these as 0.  For example, the favoured-class XP bonus is never assigned, and probably never did anything.
 - **Army location:** city row 10 holds x * 100 + y (checked against ARAGON.HTZ, where
-  Aladda sits at 6,7).
+  Aladda sits at 6,7). 
 - **Morale lost to hits:** the original uses a stale temporary, which sends morale to the
   floor after almost any hit (a known annoyance at the time). The port uses a tenth of the
   percentage of hits lost; `SOA_LITERAL_MORALE_HIT` restores the original.
 - **Template levels:** units 125-159 come out at level 0 because their XP is multiplied by
   a variable nothing sets (8BA2h), whatever their names say ("Cav-10").
-- **Year 907 ending:** the original's random ending after year 907 counts from 0 (= 871),
-  so it never fires; not ported.
+- **Year 907 ending:** the original ends after year 907, but because it counts from 0, it never gets there.  The code was not ported.
 - **Starting moves:** the first month's moves are set at the new game (the army phase
   normally sets them); where the original does this isn't traced.
 - **Lost city battles** leave your army on the city's hex; nothing in ARAGON moves it back.
