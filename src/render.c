@@ -20,13 +20,16 @@ static const unsigned char pattern[12][4] = {
     { 0x00, 0x66, 0x66, 0x00 }, { 0x33, 0xcc, 0x33, 0xcc }, { 0x55, 0x55, 0xaa, 0xaa }
 };
 
-typedef struct { soa_canvas *c; int clip_y1; } win;
+/* overlay: only roads, rivers, walls and spots, each pixel tagged with its layer type
+   (bits 8-15) and pattern bit (bit 0) instead of a colour, for the modern view */
+typedef struct { soa_canvas *c; int clip_y1; int overlay, tag; } win;
 
 /* a pattern bit set takes colour word's low byte, clear its high byte (0BA1h, EGA) */
 static void plot(win *w, int x, int y, int mode, int colour)
 {
     if (x < 0 || y < 0 || x >= w->c->w || y >= w->c->h || y > w->clip_y1) return;
     int bit = pattern[mode % 12][y & 3] >> (7 - (x & 7)) & 1;
+    if (w->overlay) { w->c->px[y * w->c->w + x] = 0xff000000u | (uint32_t)w->tag << 8 | (uint32_t)bit; return; }
     w->c->px[y * w->c->w + x] = ega[bit ? colour & 15 : colour >> 8 & 15] | 0xff000000u;
 }
 
@@ -93,6 +96,7 @@ static void path(win *wn, int cx, int cy, int a, int b, int w, int mode, int col
 
 static void pic(win *w, const soa_pics *p, int n, int ca, int cb, int x, int y)
 {
+    if (w->overlay) return;
     if (ca >= 0) soa_pics_draw_colours(p, SOA_PIC_FEATURE, n, ca, cb, w->c, x, y);
     else soa_pics_draw(p, SOA_PIC_FEATURE, n, 0, w->c, x, y);
 }
@@ -111,9 +115,10 @@ static void draw_cell(win *w, const soa_pics *p, const int *cells, int layers, i
                       int city, int status, int ox, int oy)
 {
     int cx = ox + 16, cy = oy + 16;
-    if (!explored) { rect(w, ox, oy, ox + 31, oy + 31, 4, 0x44); return; }   /* 1868h */
+    if (!explored) { if (!w->overlay) rect(w, ox, oy, ox + 31, oy + 31, 4, 0x44); return; }   /* 1868h */
     int c0 = cells[0], t = c0 >> 8 & 255;
-    if (t == 5) rect(w, ox, oy, ox + 31, oy + 31, 3, 0x4466);                /* 1D12h */
+    if (w->overlay) ;
+    else if (t == 5) rect(w, ox, oy, ox + 31, oy + 31, 3, 0x4466);                /* 1D12h */
     else if (t >= 1) rect(w, ox, oy, ox + 31, oy + 31, 4, 0x66);
     else rect(w, ox, oy, ox + 31, oy + 31, 1, 0x1133);
     /* the ground's pictures, then each layer from the top down, then the city */
@@ -124,6 +129,7 @@ static void draw_cell(win *w, const soa_pics *p, const int *cells, int layers, i
         int c = cells[l];
         if (c <= 0) continue;
         int lt = c >> 8, a = c & 15, b = c >> 4 & 15;
+        w->tag = lt;
         n = soa_cell_pictures(l, c, list, 32);
         for (int k = 0; k < n; k++) pic(w, p, list[k].pic, -1, 0, ox + list[k].x, oy + list[k].y);
         switch (lt) {
@@ -160,11 +166,10 @@ static void draw_cell(win *w, const soa_pics *p, const int *cells, int layers, i
         pic(w, p, city + 1, status >= 300 ? 4 : status >= 200 ? 2 : status >= 100 ? 9 : 3, 0, cx, cy);
 }
 
-void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int scroll_x, int scroll_y)
+static void world(const soa_state *s, const soa_pics *p, soa_canvas *c, int scroll_x, int scroll_y, int overlay)
 {
-    if (!s || !p || !c) return;
-    win w = { c, 175 };                                 /* SETCLIP(0, 175) */
-    for (int i = 0; i < c->w * c->h; i++) c->px[i] = 0xff000000u;
+    win w = { c, 175, overlay, 0 };                     /* SETCLIP(0, 175) */
+    for (int i = 0; i < c->w * c->h; i++) c->px[i] = overlay ? 0 : 0xff000000u;
     for (int x = scroll_x; x <= scroll_x + 9; x++)
         for (int y = scroll_y; y <= scroll_y + 5; y++) {
             if (x < 0 || y < 0 || x >= SOA_MAP_W || y >= SOA_MAP_H) continue;
@@ -177,12 +182,22 @@ void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int 
         }
 }
 
+void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int scroll_x, int scroll_y)
+{
+    if (s && p && c) world(s, p, c, scroll_x, scroll_y, 0);
+}
+
+void soa_render_world_overlay(const soa_state *s, soa_canvas *c, int scroll_x, int scroll_y)
+{
+    if (s && c) world(s, NULL, c, scroll_x, scroll_y, 1);
+}
+
 /* HEXWAR draws its battle map with the same routines, three layers, no cities */
 void soa_render_cells(const int *map, int w, int h, int layers, const soa_pics *p, soa_canvas *c,
                       int scroll_x, int scroll_y)
 {
     if (!map || !p || !c) return;
-    win wn = { c, 175 };
+    win wn = { c, 175, 0, 0 };
     for (int i = 0; i < c->w * c->h; i++) c->px[i] = 0xff000000u;
     for (int x = scroll_x; x <= scroll_x + 9; x++)
         for (int y = scroll_y; y <= scroll_y + 5; y++) {

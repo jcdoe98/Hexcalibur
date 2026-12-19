@@ -20,7 +20,7 @@ if(NOT MSVC)
 endif()
 
 # The front end: software-drawn screens shared by every platform
-add_library(soa_fe STATIC frontend/fe.c frontend/gfx.c frontend/battle_ui.c frontend/units_ui.c)
+add_library(soa_fe STATIC frontend/fe.c frontend/gfx.c frontend/battle_ui.c frontend/units_ui.c frontend/modern.c)
 target_include_directories(soa_fe PUBLIC frontend)
 target_link_libraries(soa_fe PUBLIC soa)
 

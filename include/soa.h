@@ -442,6 +442,9 @@ int soa_world_hex_pictures(const soa_state *s, int x, int y, soa_world_pic *out,
 /* The original's map window (HEXWINDOW): 10 x 6 cells from scroll_x, scroll_y into a
    320 x 176 canvas, ground fills, roads, rivers, walls and pictures, EGA colours. */
 void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int scroll_x, int scroll_y);
+/* the same window's roads, rivers, walls and spots only, on a clear canvas; each drawn
+   pixel holds its layer type in bits 8-15 and its fill pattern bit in bit 0 */
+void soa_render_world_overlay(const soa_state *s, soa_canvas *c, int scroll_x, int scroll_y);
 /* the same for any map held as map[layer][h][w] (a battle: 3 layers, 24 x 24) */
 void soa_render_cells(const int *map, int w, int h, int layers, const soa_pics *p, soa_canvas *c,
                       int scroll_x, int scroll_y);

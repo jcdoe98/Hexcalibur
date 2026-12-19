@@ -742,11 +742,17 @@ static void draw_world_classic(app *a)
     fe_window_follow(&a->win, a->cx, a->cy, SOA_MAP_W - 1, SOA_MAP_H - 1);
     classic_scroll(a, &sx, &sy);
     gfx_clip(g, 0, TOP_H, FE_W, BAR_Y - TOP_H);
-    static uint32_t win[320 * 176];
-    soa_canvas c = { win, 320, 176 };
-    soa_render_world(s, a->pics, &c, sx, sy);           /* the library's own drawing */
-    for (int j = 0; j < 176; j++)
-        for (int i = 0; i < 320; i++) gfx_fill(g, i * CK, TOP_H + j * CK, CK, CK, win[j * 320 + i] & 0xffffff);
+    if (a->modern && a->mpack) {                        /* the same window, new art */
+        static uint32_t mw[640 * 352];
+        fe_modern_render(a, a->mpack, mw, sx, sy);
+        for (int j = 0; j < 352 && TOP_H + j < FE_H; j++) memcpy(a->fb + (TOP_H + j) * FE_W, mw + j * 640, 640 * sizeof *mw);
+    } else {
+        static uint32_t win[320 * 176];
+        soa_canvas c = { win, 320, 176 };
+        soa_render_world(s, a->pics, &c, sx, sy);       /* the library's own drawing */
+        for (int j = 0; j < 176; j++)
+            for (int i = 0; i < 320; i++) gfx_fill(g, i * CK, TOP_H + j * CK, CK, CK, win[j * 320 + i] & 0xffffff);
+    }
     for (int x = sx; x < sx + 10 && x < SOA_MAP_W; x++)   /* your armies' leaders */
         for (int y = sy; y < sy + 6 && y < SOA_MAP_H; y++) {
             soa_hex_info h;
@@ -1181,14 +1187,19 @@ static void information_menu(app *a)
 static int game_menu(app *a)
 {
     soa_state *s = a->s;
-    enum { G_END, G_ARMIES, G_CITIES, G_SAVE, G_QUIT, G_INFO, G_MAP, G_SOUND, G_BACK };
-    const char *opt[9];
-    int act[9], no = 0;
+    enum { G_END, G_ARMIES, G_CITIES, G_SAVE, G_QUIT, G_INFO, G_MAP, G_SOUND, G_BACK, G_CLASSIC, G_MODERN };
+    const char *opt[11];
+    int act[11], no = 0;
     opt[no] = "End Month"; act[no++] = G_END;
     opt[no] = "Your Armies"; act[no++] = G_ARMIES;
     opt[no] = "Cities"; act[no++] = G_CITIES;
     opt[no] = "Information"; act[no++] = G_INFO;
-    if (a->pics) { opt[no] = a->classic ? "Overview Map" : "Classic Map"; act[no++] = G_MAP; }
+    if (a->pics) {
+        int now = !a->classic ? G_MAP : a->modern && a->mpack ? G_MODERN : G_CLASSIC;
+        if (now != G_CLASSIC) { opt[no] = "Classic Map"; act[no++] = G_CLASSIC; }
+        if (now != G_MODERN && a->mpack) { opt[no] = "Modern Map"; act[no++] = G_MODERN; }
+        if (now != G_MAP) { opt[no] = "Overview Map"; act[no++] = G_MAP; }
+    }
     if (a->p->audio) { opt[no] = a->sound ? "Sound Off" : "Sound On"; act[no++] = G_SOUND; }
     opt[no] = "Save Game"; act[no++] = G_SAVE;
     opt[no] = "Quit to Title"; act[no++] = G_QUIT;
@@ -1196,7 +1207,13 @@ static int game_menu(app *a)
     int sel = fe_choose_simple(a, "GAME", opt, no, 0);
     int k = sel < 0 ? G_BACK : act[sel];
     if (k == G_INFO) { information_menu(a); return 0; }
-    if (k == G_MAP) { a->classic = !a->classic; a->win.init = 0; keep_cursor_visible(a); return 0; }
+    if (k == G_MAP || k == G_CLASSIC || k == G_MODERN) {
+        a->classic = k != G_MAP;
+        a->modern = k == G_MODERN;
+        a->win.init = 0;
+        keep_cursor_visible(a);
+        return 0;
+    }
     if (k == G_SOUND) { a->sound = !a->sound; fe_chirp(a); return 0; }
     if (k == 0) { { fe_errbeep(a); if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); } }
     else if (k == 1) {
@@ -1321,6 +1338,7 @@ int fe_run(const fe_platform *p)
     a->pics = soa_pics_load(p->game_dir);       /* optional: shapes are drawn without them */
     a->sound = 1;
     a->classic = a->pics != NULL;               /* the original's map first; the overview from the menu */
+    a->mpack = a->pics ? fe_modern_load(p->game_dir) : NULL;
     a->pic_file = SOA_PIC_FEATURE;
     a->d = soa_data_load(p->game_dir, err, sizeof err);
     if (!a->d) {
@@ -1353,5 +1371,6 @@ int fe_run(const fe_platform *p)
     }
     soa_data_free(a->d);
     soa_pics_free(a->pics);
+    fe_modern_free(a->mpack);
     return 0;
 }

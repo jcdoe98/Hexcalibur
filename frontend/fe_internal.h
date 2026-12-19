@@ -56,6 +56,8 @@ typedef struct app {
     soa_pics *pics;
     int pic_file;                       /* the file opcode 7 draws from */
     int classic;                        /* world map in the original's layout, zoomed */
+    int modern;                         /* ... with the modern art pack (classic must be on) */
+    struct fe_modern *mpack;            /* the pack, NULL if the game folder has none */
     int sound;                          /* SoundOn (2A08h): the command line's V turns it off */
     struct { int file, n, x, y, scheme; } scene[24];
     int nscene;
@@ -93,6 +95,12 @@ int  fe_draw_pic_colours(app *a, int file, int n, int ca, int cb, int x, int y, 
 void fe_chirp(app *a);
 void fe_errbeep(app *a);
 void fe_play(app *a, const char *mml);
+
+/* modern.c: the classic map with new art from GAME/modern (tools/modern_pack.py) */
+typedef struct fe_modern fe_modern;
+fe_modern *fe_modern_load(const char *game_dir);
+void fe_modern_free(fe_modern *m);
+void fe_modern_render(app *a, const fe_modern *m, uint32_t *out, int scroll_x, int scroll_y);   /* 640 x 352 */
 
 /* units_ui.c: the army screen and unit menu (ARAGON 2F82h) */
 void fe_army_screen(app *a, int army);
