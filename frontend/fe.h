@@ -39,6 +39,8 @@ typedef struct fe_platform {
     unsigned long seed;
     /* queue 16-bit mono samples to play after whatever is queued already. May be NULL. */
     void (*audio)(void *ctx, const int16_t *samples, int n, int rate);
+    /* a line the platform wants shown on the title screen (e.g. a sound error), or NULL */
+    const char *notice;
 } fe_platform;
 
 /* Run the game until the player quits. Returns 0, or 1 if the game files can't be loaded

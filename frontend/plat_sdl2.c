@@ -139,7 +139,7 @@ int main(int argc, char **argv)
     char *pref = SDL_GetPrefPath("SoAPort", "SwordOfAragon");
     if (pref) { snprintf(save, sizeof save, "%s", pref); SDL_free(pref); }
 
-    fe_platform plat = { &p, sdl_wait, sdl_present, NULL, game, save, (unsigned long)time(NULL), sdl_audio };
+    fe_platform plat = { &p, sdl_wait, sdl_present, NULL, game, save, (unsigned long)time(NULL), sdl_audio, NULL };
     int r = fe_run(&plat);
 
     for (int i = 0; i < 8; i++) if (p.pads[i]) SDL_GameControllerClose(p.pads[i]);

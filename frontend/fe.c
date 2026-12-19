@@ -1216,6 +1216,7 @@ static void draw_title_bg(app *a)
     int lay[16][3], n = a->pics ? soa_title_layout(a->d, lay, 16) : 0;
     if (n > 0) {   /* the original title, from LOGO.BIN, at twice the size */
         for (int i = 0; i < n; i++) fe_draw_pic(a, SOA_PIC_LOGO, lay[i][0], 0, lay[i][1] * 2, lay[i][2] * 2 + 2, 2);
+        if (a->p->notice && *a->p->notice) gfx_text(g, 8, FE_H - 18, a->p->notice, 0xe0a040);
         return;
     }
     /* a sword */
@@ -1226,6 +1227,7 @@ static void draw_title_bg(app *a)
     const char *t = "SWORD OF ARAGON";
     gfx_text_big(g, (FE_W - (int)strlen(t) * 24) / 2 + 2, 14 + 2, t, 0x000000, 3);
     gfx_text_big(g, (FE_W - (int)strlen(t) * 24) / 2, 14, t, C_HI, 3);
+    if (a->p->notice && *a->p->notice) gfx_text(g, 8, FE_H - 18, a->p->notice, 0xe0a040);
 }
 
 static int new_game(app *a)

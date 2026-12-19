@@ -82,6 +82,7 @@ extern int AudioQueueNewOutput(const AudioStreamBasicDescription *, void (*cb)(v
 extern int AudioQueueAllocateBuffer(AudioQueueRef, uint32_t bytes, AudioQueueBuffer **out);
 extern int AudioQueueEnqueueBuffer(AudioQueueRef, AudioQueueBuffer *, uint32_t n, const void *descs);
 extern int AudioQueueStart(AudioQueueRef, const void *time);
+extern id AVAudioSessionCategoryPlayback;              /* AVFoundation (AVFAudio) */
 
 /* messages, each cast to its exact type (arm64 passes variadic arguments differently) */
 static SEL S(const char *n) { return sel_registerName(n); }
@@ -96,6 +97,8 @@ static id MS(id o, const char *s, const char *str) { return ((id (*)(id, SEL, co
 static id MR(id o, const char *s, CGRect r) { return ((id (*)(id, SEL, CGRect))objc_msgSend)(o, S(s), r); }
 static CGRect MRect(id o, const char *s) { return ((CGRect (*)(id, SEL))objc_msgSend)(o, S(s)); }
 static const char *MCstr(id o, const char *s) { return ((const char *(*)(id, SEL))objc_msgSend)(o, S(s)); }
+static bool MBerr1(id o, const char *s, id a, id *err) { return ((bool (*)(id, SEL, id, id *))objc_msgSend)(o, S(s), a, err); }
+static bool MBerr2(id o, const char *s, bool a, id *err) { return ((bool (*)(id, SEL, bool, id *))objc_msgSend)(o, S(s), a, err); }
 
 /* ---------------- input: the main thread queues actions, the game thread waits ---------------- */
 
@@ -204,16 +207,63 @@ static void fill(void *user, AudioQueueRef q, AudioQueueBuffer *b)
     AudioQueueEnqueueBuffer(q, b, 0, NULL);
 }
 
-static void start_audio(void)
+static AudioQueueRef g_q;
+static int g_q_running;
+static char g_notice[96];
+
+/* Error codes are often four letters ('!pla'); show them that way when they are */
+static void code_text(char *out, size_t n, int st)
 {
-    AudioStreamBasicDescription f = { 22050.0, 0x6C70636Du /* 'lpcm' */, 4 | 8 /* signed, packed */, 2, 1, 2, 1, 16, 0 };
-    AudioQueueRef q;
-    if (AudioQueueNewOutput(&f, fill, NULL, NULL, NULL, 0, &q) != 0) return;
-    for (int i = 0; i < 3; i++) {
-        AudioQueueBuffer *b;
-        if (AudioQueueAllocateBuffer(q, 2048, &b) == 0) fill(NULL, q, b);
+    unsigned u = (unsigned)st;
+    char c[4] = { (char)(u >> 24), (char)(u >> 16), (char)(u >> 8), (char)u };
+    int letters = 1;
+    for (int i = 0; i < 4; i++) if (c[i] < 32 || c[i] > 126) letters = 0;
+    if (letters) snprintf(out, n, "'%c%c%c%c'", c[0], c[1], c[2], c[3]);
+    else snprintf(out, n, "%d", st);
+}
+
+static void audio_session(void)
+{
+    /* Playback: the game's sound plays whatever else the box was doing */
+    id sess = M(C("AVAudioSession"), "sharedInstance");
+    if (!sess) { snprintf(g_notice, sizeof g_notice, "Sound: no audio session"); return; }
+    id err = NULL;
+    if (!MBerr1(sess, "setCategory:error:", AVAudioSessionCategoryPlayback, &err))
+        snprintf(g_notice, sizeof g_notice, "Sound: setCategory failed");
+    if (!MBerr2(sess, "setActive:error:", true, &err))
+        snprintf(g_notice, sizeof g_notice, "Sound: setActive failed");
+}
+
+static void start_audio(void)                           /* main thread */
+{
+    char t[16];
+    if (!g_q) {
+        AudioStreamBasicDescription f = { 22050.0, 0x6C70636Du /* 'lpcm' */, 4 | 8 /* signed, packed */, 2, 1, 2, 1, 16, 0 };
+        int st = AudioQueueNewOutput(&f, fill, NULL, NULL, NULL, 0, &g_q);
+        if (st != 0) {
+            g_q = NULL; code_text(t, sizeof t, st);
+            snprintf(g_notice, sizeof g_notice, "Sound: AudioQueueNewOutput %s", t);
+            return;
+        }
+        for (int i = 0; i < 3; i++) {
+            AudioQueueBuffer *b;
+            if (AudioQueueAllocateBuffer(g_q, 2048, &b) == 0) fill(NULL, g_q, b);
+        }
     }
-    AudioQueueStart(q, NULL);
+    if (!g_q_running) {
+        int st = AudioQueueStart(g_q, NULL);
+        if (st == 0) { g_q_running = 1; if (!strncmp(g_notice, "Sound: AudioQueueStart", 22)) g_notice[0] = 0; }
+        else { code_text(t, sizeof t, st); snprintf(g_notice, sizeof g_notice, "Sound: AudioQueueStart %s", t); }
+    }
+}
+
+/* the app came to the front: (re)start the sound if it didn't start, or was stopped */
+static void became_active(id self, SEL cmd, id app)
+{
+    (void)self; (void)cmd; (void)app;
+    audio_session();
+    g_q_running = 0;                                     /* AudioQueueStart on a running queue is harmless */
+    start_audio();
 }
 
 /* ---------------- the game thread ---------------- */
@@ -232,6 +282,7 @@ static void *game_thread(void *arg)
     p.save_dir = g_save_dir;
     p.seed = (unsigned long)time(NULL);
     p.audio = tv_audio;
+    p.notice = g_notice;
     int r = fe_run(&p);
     exit(r);
 }
@@ -264,6 +315,7 @@ static bool did_finish(id self, SEL cmd, id app, id opts)
     M(g_window, "makeKeyAndVisible");
 
     g_rgb = CGColorSpaceCreateDeviceRGB();
+    audio_session();
     start_audio();
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -289,6 +341,7 @@ int main(int argc, char **argv)
 
     Class del = objc_allocateClassPair(C("UIResponder"), "SOAAppDelegate", 0);
     class_addMethod(del, S("application:didFinishLaunchingWithOptions:"), (IMP)did_finish, "B@:@@");
+    class_addMethod(del, S("applicationDidBecomeActive:"), (IMP)became_active, "v@:@");
     objc_registerClassPair(del);
 
     id name = MS(C("NSString"), "stringWithUTF8String:", "SOAAppDelegate");
