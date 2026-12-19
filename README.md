@@ -8,7 +8,6 @@ The core reads **your own original game files** at runtime and contains no game 
 - The entire game should be playable.  The game has been tested on macOS and tvOS, theoretically it should build on Linux and iOS.  Windows and Android to come.
 - Coming soon:
     - Better button mapping
-    - No more redundant overview map
     - PSone style “modern map,” complete with all new (optional) artwork
     - “Modern map” option for battles
     - A proper tutorial mode and in-game help menu
