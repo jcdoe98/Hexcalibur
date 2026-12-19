@@ -86,8 +86,11 @@ The core reads **your own original game files** at runtime and contains no game 
   - CHIRP on warnings (deaths, attrition, No Movement Remaining), end of a march,
     Sound On, each battle order
   - not done: the computer's melee chirps during enemy turns
-- World map views: Classic (the original's map, default), Modern, Overview
-  - Overview: hexes at 2x, scrolls both ways, narrower side panel
+- Map views: Classic (the original's map window, default) and Modern; same for battles
+- Removed: the port's own overview maps (world and battle) and every drawn stand-in
+  (hex fills, drawn cities, armies, units, the drawn title sword)
+- The game now needs the original picture files too (FEATURE.BIN, UNIT.BIN...);
+  without them it stops with a message, as for SWORD.EXE
 - Modern Map (needs a "modern" folder in the game folder)
   - layout, roads, rivers, fog from the original's drawing code; only the art changes
   - ground textures per cell, grid lines on land, flat blue water, solid shores

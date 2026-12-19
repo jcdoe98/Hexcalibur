@@ -21,12 +21,6 @@
 /* ---- layout ---- */
 #define TOP_H   18
 #define BAR_Y   (FE_H - 20)
-#define MAP_X   6
-#define MAP_Y   (TOP_H + 4)
-#define MAP_VW  376
-#define MAP_VH  (BAR_Y - TOP_H)
-#define PANEL_X 384
-#define MAP_PX_H (SOA_MAP_H * HEX_H + HEX_H / 2 + 8)
 
 #define MSG_W   68          /* characters per dialog line */
 #define MSG_MAX 600
@@ -46,7 +40,7 @@ typedef struct app {
     soa_state *s;
     soa_io io;
     int quit, in_game;
-    int cx, cy, scroll, scroll_x;   /* the overview's scroll, in its own (1x) pixels */
+    int cx, cy;
     fe_window win;              /* the classic map's scroll position */
     char status[96];
     /* text from the core, shown in the next dialog */
@@ -55,8 +49,7 @@ typedef struct app {
     /* pictures: the .BIN files, and what the scripts drew for the next dialog */
     soa_pics *pics;
     int pic_file;                       /* the file opcode 7 draws from */
-    int classic;                        /* world map in the original's layout, zoomed */
-    int modern;                         /* ... with the modern art pack (classic must be on) */
+    int modern;                         /* the map with the modern art pack */
     struct fe_modern *mpack;            /* the pack, NULL if the game folder has none */
     int sound;                          /* SoundOn (2A08h): the command line's V turns it off */
     struct { int file, n, x, y, scheme; } scene[24];

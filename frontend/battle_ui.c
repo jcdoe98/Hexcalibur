@@ -31,9 +31,8 @@ typedef struct bui {
     const soa_data *d;
     soa_battle *b;
     soa_io io;
-    int cx, cy, scroll;
+    int cx, cy;
     fe_window win;               /* the classic view's scroll position (MVCURS/POSWINDOW) */
-    int classic;                 /* the original's map window, twice the size */
     int mode, sel[MAXSEL], nsel, spell;
     int dirs[BM * BM], ndirs, path[BM * BM], pathn, budget;
     char log[LOG_MAX][MSG_W + 1];
@@ -72,32 +71,17 @@ static void classic_scroll(const bui *bu, int *sx, int *sy) { *sx = bu->win.sx; 
 
 static void origin(const bui *bu, int x, int y, int *ox, int *oy)
 {
-    if (bu->classic) {   /* HEXWINDOW's cells: 32 x 32, odd columns half a cell higher */
-        int sx, sy;
-        classic_scroll(bu, &sx, &sy);
-        *ox = (x - sx) * CELL;
-        *oy = TOP_H + (y - sy) * CELL - (x & 1) * CELL / 2;
-        return;
-    }
-    *ox = MAP_X + x * HEX_DX;
-    *oy = MAP_Y + y * HEX_H + ((x & 1) ? 0 : HEX_H / 2) - bu->scroll;
+    int sx, sy;                          /* HEXWINDOW's cells: 32 x 32, odd columns half a cell higher */
+    classic_scroll(bu, &sx, &sy);
+    *ox = (x - sx) * CELL;
+    *oy = TOP_H + (y - sy) * CELL - (x & 1) * CELL / 2;
 }
 
 static void center(const bui *bu, int x, int y, int *px, int *py)
 {
     origin(bu, x, y, px, py);
-    *px += bu->classic ? CELL / 2 : HEX_W / 2;
-    *py += bu->classic ? CELL / 2 : HEX_H / 2;
-}
-
-static void corner(const bui *bu, int x, int y, int k, int *px, int *py)
-{
-    /* 0 top-left, 1 top-right, 2 right, 3 bottom-right, 4 bottom-left, 5 left */
-    static const int cx[6] = { 5, 14, 19, 14, 5, 0 }, cy[6] = { 0, 0, 8, 15, 15, 8 };
-    int ox, oy;
-    origin(bu, x, y, &ox, &oy);
-    *px = ox + cx[k];
-    *py = oy + cy[k];
+    *px += CELL / 2;
+    *py += CELL / 2;
 }
 
 static int dir_to(int x, int y, int nx, int ny)
@@ -147,87 +131,6 @@ static int enemies_at(const bui *bu, int x, int y)
     return e;
 }
 
-static uint32_t side_colour(int side)
-{
-    return side == 3 ? C_YOU : side == 1 ? C_ALLY : side == 0 ? C_FOE0 : C_FOE2;
-}
-
-/* ---- drawing ---- */
-static uint32_t base_col(int t)
-{
-    static const uint32_t c[6] = { 0x2850a0, 0x78a850, 0x90a058, 0x9c7c48, 0x8c8478, 0xd8d8e0 };
-    return t >= 0 && t < 6 ? c[t] : 0x606060;
-}
-
-static void draw_hex(bui *bu, int x, int y)
-{
-    gfx *g = &bu->a->g;
-    int ox, oy;
-    origin(bu, x, y, &ox, &oy);
-    int base = soa_battle_cell(bu->b, 0, x, y) >> 8;
-    uint32_t c = base_col(base);
-    int el = soa_battle_elevation(bu->b, x, y);
-    if (el > 0 && base != 0) {   /* higher ground a touch lighter */
-        int k = el > 4 ? 4 : el;
-        uint32_t r = (c >> 16) & 255, gg = (c >> 8) & 255, bb = c & 255;
-        r += (255 - r) * (uint32_t)k / 28; gg += (255 - gg) * (uint32_t)k / 28; bb += (255 - bb) * (uint32_t)k / 28;
-        c = r << 16 | gg << 8 | bb;
-    }
-    gfx_hex(g, ox, oy, c);
-    gfx_hex_outline(g, ox, oy, ((c >> 1) & 0x7f7f7f) + 0x202020);
-    for (int l = 1; l < 4; l++) {
-        int f = soa_battle_cell(bu->b, l, x, y) >> 8;
-        uint32_t fc = 0;
-        if (f == 1) fc = 0x4c8030;
-        else if (f == 2) fc = 0x205a20;
-        else if (f == 3) fc = 0x604830;
-        else if (f == 4) fc = 0xd8c880;
-        else if (f == 5) fc = 0xe8f0ff;
-        if (fc)
-            for (int j = 3; j < HEX_H - 3; j += 3)
-                for (int i = 4 + (j % 2) * 2; i < HEX_W - 4; i += 4) {
-                    gfx_pset(g, ox + i, oy + j, fc);
-                    if (f == 2) { gfx_pset(g, ox + i + 1, oy + j, fc); gfx_pset(g, ox + i, oy + j - 1, fc); }
-                }
-        if (f >= 6 && f <= 9) {
-            gfx_fill(g, ox + 5, oy + 4, 10, 8, f >= 7 ? 0x707070 : 0xb09070);
-            gfx_box(g, ox + 5, oy + 4, 10, 8, 0x303030);
-        }
-    }
-}
-
-static void draw_lines(bui *bu, int x, int y)
-{
-    gfx *g = &bu->a->g;
-    int cx, cy;
-    center(bu, x, y, &cx, &cy);
-    for (int l = 1; l < 4; l++) {
-        int v = soa_battle_cell(bu->b, l, x, y), f = v >> 8;
-        int sa = v & 15, sb = (v >> 4) & 15;
-        int sides[2] = { sa, sb };
-        for (int k = 0; k < 2; k++) {
-            int d = sides[k];
-            if (d < 1 || d > 6) continue;
-            if (f >= 16 && f <= 19) {           /* wall along that hexside */
-                int x0, y0, x1, y1;
-                corner(bu, x, y, (d + 5) % 6, &x0, &y0);
-                corner(bu, x, y, d % 6, &x1, &y1);
-                gfx_thick_line(g, x0, y0, x1, y1, f == 19 ? 0x202020 : 0x505050);
-                continue;
-            }
-            int road = f >= 11 && f <= 13, river = f >= 20 && f <= 23;
-            if (!road && !river) continue;
-            int nx, ny, px, py;
-            soa_hex_neighbour(x, y, d, &nx, &ny);
-            center(bu, nx, ny, &px, &py);
-            px = (cx + px) / 2; py = (cy + py) / 2;
-            uint32_t col = road ? 0xc8a870 : 0x4080f0;
-            if (river && f >= 22) gfx_thick_line(g, cx, cy, px, py, col);
-            else gfx_line(g, cx, cy, px, py, col);
-        }
-    }
-}
-
 static int selected(const bui *bu, int id)
 {
     for (int i = 0; i < bu->nsel; i++) if (bu->sel[i] == id) return 1;
@@ -243,19 +146,17 @@ static void draw_units(bui *bu, int x, int y)
     soa_battle_unit(bu->b, ids[0], &u);
     int ox, oy;
     origin(bu, x, y, &ox, &oy);
-    int hits = 0, max = 0, moves = 0, hero = 0, sel = 0;
+    int hits = 0, max = 0, moves = 0, sel = 0;
     for (int i = 0; i < n; i++) {
         soa_bunit_info v;
         soa_battle_unit(bu->b, ids[i], &v);
         hits += v.hits; max += v.max_hits;
         if (v.moves > 0) moves = 1;
-        if (v.type < 40) hero = 1;
         if (selected(bu, ids[i])) sel = 1;
     }
-    uint32_t c = side_colour(u.side);
-    if (u.side == 3 && !moves) c = 0x2a3a78;   /* spent this turn */
     int x0, y0, x1, y1;
-    if (bu->classic && bu->a->pics && soa_pics_bounds(bu->a->pics, SOA_PIC_UNIT, u.icon, u.side, &x0, &y0, &x1, &y1)) {
+    if (!soa_pics_bounds(bu->a->pics, SOA_PIC_UNIT, u.icon, u.side, &x0, &y0, &x1, &y1)) return;
+    {
         /* DRAWUNIT (WINDOW 2AE6h): up to 8 of the stack, drawn last to first, unit k of m at
            x + CINT(7 * (1 - k / (m + 1))), y - 16 + 16 * (an unassigned variable, so 0) - 1 */
         int m = n < 8 ? n : 8;
@@ -284,23 +185,7 @@ static void draw_units(bui *bu, int x, int y)
         gfx_fill(g, ox + 12, oy + 13 * CK, w < 1 && hits > 0 ? 1 : w, 3, hits * 3 > max ? 0x50e050 : 0xe05030);
         if (u.side == 3 && !moves) gfx_fill(g, ox + 2, oy - 8 * CK, 6, 6, 0x2a3a78);
         if (sel) gfx_box(g, ox + 1, oy - 9 * CK, CELL - 2, 24 * CK, 0xffffff);
-        return;
     }
-    if (bu->a->pics && soa_pics_bounds(bu->a->pics, SOA_PIC_UNIT, u.icon, u.side, &x0, &y0, &x1, &y1)) {
-        /* the top unit's own picture, in its side's colour scheme (as COPYDRAW does) */
-        fe_draw_pic(bu->a, SOA_PIC_UNIT, u.icon, u.side, ox + (HEX_W - (x1 - x0)) / 2, oy + HEX_H - 3 - (y1 - y0), 1);
-        if (u.side == 3 && !moves) gfx_fill(g, ox + 2, oy + 1, 3, 3, 0x2a3a78);
-        for (int i = 1; i < n && i < 4; i++) gfx_fill(g, ox + 17, oy + 13 - i * 3, 2, 2, 0xffffff);
-    } else {
-        gfx_fill(g, ox + 3, oy + 2, 14, 10, 0x000000);
-        gfx_fill(g, ox + 4, oy + 3, 12, 8, c);
-        if (hero) gfx_fill(g, ox + 6, oy + 5, 3, 3, 0xffd860);
-        for (int i = 1; i < n && i < 4; i++) gfx_fill(g, ox + 15 - i * 3, oy + 4, 2, 2, 0xffffff);
-    }
-    int w = max > 0 ? 14 * hits / max : 0;
-    gfx_fill(g, ox + 3, oy + 12, 14, 2, 0x400000);
-    gfx_fill(g, ox + 3, oy + 12, w < 1 && hits > 0 ? 1 : w, 2, hits * 3 > max ? 0x50e050 : 0xe05030);
-    if (sel) gfx_box(g, ox + 2, oy + 1, 16, 14, 0xffffff);
 }
 
 /* in the classic view the side panel gives way to the map: one line about the hex */
@@ -364,10 +249,10 @@ static void draw_battle(app *a)
     fe_text(a, 6, 1, C_HI, "Turn %d", in.turn);
     fe_text(a, 80, 1, C_TEXT, "%s", in.map ? in.map : "");
     int foe = in.vp[0] + in.vp[2], you = in.vp[1] + in.vp[3];
-    if (bu->classic && a->modern) fe_text(a, 200, 1, you >= 50 ? C_GOOD : C_TEXT, "VP you %d / 50  foe %d", you, foe);
+    if (a->modern) fe_text(a, 200, 1, you >= 50 ? C_GOOD : C_TEXT, "VP you %d / 50  foe %d", you, foe);
     else fe_text(a, 220, 1, C_TEXT, "VP you %d  foe %d", you, foe);
     fe_text(a, 400, 1, C_TEXT, "War chest %.0f", in.gold[3]);
-    if (bu->classic && bu->a->pics) {   /* HEXWAR's own map drawing (DRAWHEX), twice the size */
+    {                                   /* HEXWAR's own map drawing (DRAWHEX), twice the size */
         fe_window_follow(&bu->win, bu->cx, bu->cy, BM - 1, BM - 1);
         static int cells[4][BM][BM];
         static uint32_t win[320 * 176];
@@ -419,93 +304,7 @@ static void draw_battle(app *a)
         gfx_noclip(g);
         draw_classic_bar(bu);
         if (a->modern) unit_card(bu);
-        return;
     }
-    gfx_clip(g, 0, TOP_H, PANEL_X, MAP_VH);
-    for (int y = 0; y < BM; y++) for (int x = 0; x < BM; x++) draw_hex(bu, x, y);
-    for (int y = 0; y < BM; y++) for (int x = 0; x < BM; x++) draw_lines(bu, x, y);
-    if (in.visibility < BM)   /* shade what you can't see */
-        for (int y = 0; y < BM; y++) for (int x = 0; x < BM; x++)
-            if (!visible(bu, x, y)) {
-                int ox, oy;
-                origin(bu, x, y, &ox, &oy);
-                for (int j = 0; j < HEX_H; j += 2) for (int i = (j / 2) % 2; i < HEX_W; i += 2) gfx_pset(g, ox + i, oy + j, 0x000000);
-            }
-    for (int y = 0; y < BM; y++) for (int x = 0; x < BM; x++) draw_units(bu, x, y);
-    if ((bu->mode == M_MOVE || bu->mode == M_FORCE) && bu->pathn > 1) {
-        for (int i = 1; i < bu->pathn; i++) {
-            int x0, y0, x1, y1;
-            center(bu, bu->path[i - 1] % BM, bu->path[i - 1] / BM, &x0, &y0);
-            center(bu, bu->path[i] % BM, bu->path[i] / BM, &x1, &y1);
-            uint32_t c = i <= bu->budget ? C_HI : 0x806040;
-            gfx_thick_line(g, x0, y0, x1, y1, c);
-        }
-    }
-    int ox, oy;
-    origin(bu, bu->cx, bu->cy, &ox, &oy);
-    uint32_t cc = bu->mode == M_BROWSE ? 0xffffff : bu->mode == M_FIRE || bu->mode == M_ATTACK ? 0xff5050 : C_HI;
-    gfx_hex_outline(g, ox, oy, cc);
-    gfx_hex_outline(g, ox - 1, oy, cc);
-    gfx_noclip(g);
-
-    /* panel */
-    int x = PANEL_X + 4, y = TOP_H + 6;
-    gfx_fill(g, PANEL_X, TOP_H, FE_W - PANEL_X, BAR_Y - TOP_H, C_PANEL);
-    gfx_fill(g, PANEL_X, TOP_H, 1, BAR_Y - TOP_H, C_FRAME);
-    char t[80];
-    int n = snprintf(t, sizeof t, "%s", soa_terrain_name(0, soa_battle_cell(bu->b, 0, bu->cx, bu->cy) >> 8));
-    for (int l = 1; l < 4; l++) {
-        int f = soa_battle_cell(bu->b, l, bu->cx, bu->cy) >> 8;
-        if (f && *soa_terrain_name(l, f) && n < 60) n += snprintf(t + n, sizeof t - (size_t)n, " %s", soa_terrain_name(l, f));
-    }
-    fe_text(a, x, y, C_DIM, "%.29s", t); y += 16;
-    fe_text(a, x, y, C_DIM, "Hex %d,%d  height %d", bu->cx, bu->cy, soa_battle_elevation(bu->b, bu->cx, bu->cy)); y += 16;
-    {   /* the Hex command's readout (1985h) */
-        int miss, hand, vis;
-        soa_battle_hex_cover(bu->b, bu->cx, bu->cy, &miss, &hand, &vis);
-        fe_text(a, x, y, C_DIM, "Defense Miss:%d Hand:%d Vis:%d", miss, hand, vis); y += 20;
-    }
-    int ids[64], m = units_here(bu, bu->cx, bu->cy, ids, 64, 0);
-    if (!m && !visible(bu, bu->cx, bu->cy)) { fe_text(a, x, y, C_DIM, "Out of sight"); y += 16; }
-    for (int i = 0; i < m && y < BAR_Y - 60; i++) {
-        soa_bunit_info u;
-        soa_battle_unit(bu->b, ids[i], &u);
-        fe_text(a, x, y, side_colour(u.side) | 0x404040, "%s%.20s", selected(bu, ids[i]) ? ">" : "", u.name); y += 16;
-        fe_text(a, x + 8, y, C_TEXT, "Hits %d/%d Men %d", u.hits, u.max_hits, u.men); y += 16;
-        if (u.side == 3 || is_ally(u.side, 3)) {
-            fe_text(a, x + 8, y, C_TEXT, "Mv %d/%d Mor %d Am %d", u.moves, u.max_moves, u.morale, u.ammo); y += 16;
-        }
-        if (u.status & 3) {
-            fe_text(a, x + 8, y, C_DIM, "%s%s", (u.status & 1) ? "entrenched " : "", (u.status & 2) ? "shaken" : ""); y += 16;
-        }
-    }
-    if (bu->mode == M_MOVE || bu->mode == M_FORCE)
-        fe_text(a, x, BAR_Y - 36, C_HI, bu->pathn > 1 ? "Route: %d steps" : "No route", bu->pathn - 1);
-
-    gfx_fill(g, 0, BAR_Y, FE_W, FE_H - BAR_Y, 0x482a30);
-    const char *hint = "OK: your units' orders   MENU: battle menu";
-    switch (bu->mode) {
-    case M_MOVE: case M_FORCE: hint = "Pick where to go.  OK: march  BACK: cancel"; break;
-    case M_FIRE: hint = "Pick a target to fire at.  OK  BACK: cancel"; break;
-    case M_ATTACK: hint = "Pick the hex next to you to attack.  OK  BACK"; break;
-    case M_CAST: hint = "Pick the spell's target hex.  OK  BACK: cancel"; break;
-    case M_PLACE: hint = "Select position.  OK: place here  BACK: other choices"; break;
-    default: break;
-    }
-    if (a->status[0]) fe_text(a, 6, BAR_Y + 2, C_HI, "%s", a->status);
-    else fe_text(a, 6, BAR_Y + 2, C_DIM, "%s", hint);
-}
-
-static void scroll_to_cursor(bui *bu)
-{
-    if (bu->classic) return;      /* the classic view follows the cursor by itself */
-    int ox, oy;
-    origin(bu, bu->cx, bu->cy, &ox, &oy);
-    if (oy < TOP_H + 8) bu->scroll -= TOP_H + 8 - oy;
-    if (oy + HEX_H > BAR_Y - 8) bu->scroll += oy + HEX_H - (BAR_Y - 8);
-    int maxs = MAP_PX_H - MAP_VH;
-    if (bu->scroll > maxs) bu->scroll = maxs;
-    if (bu->scroll < 0) bu->scroll = 0;
 }
 
 static void cursor_key(bui *bu, int k)
@@ -514,7 +313,6 @@ static void cursor_key(bui *bu, int k)
     else if (k == FE_DOWN && bu->cy < BM - 1) bu->cy++;
     else if (k == FE_LEFT && bu->cx > 0) bu->cx--;
     else if (k == FE_RIGHT && bu->cx < BM - 1) bu->cx++;
-    scroll_to_cursor(bu);
 }
 
 static void refresh(bui *bu) { draw_battle(bu->a); fe_present(bu->a); }
@@ -707,8 +505,7 @@ static void unit_orders(bui *bu)
             int r = soa_battle_move(bu->b, bu->sel, bu->nsel, bu->dirs, bu->ndirs, force);
             if (r >= 0) {
                 group_hex(bu, &bu->cx, &bu->cy);
-                scroll_to_cursor(bu);
-                if (r < bu->ndirs) set_status_battle(bu->a, "Moved as far as the moves allow.");
+                            if (r < bu->ndirs) set_status_battle(bu->a, "Moved as far as the moves allow.");
             }
             report(bu, r, NULL);
         } else if (bu->a->status[0] == 0 && bu->pathn <= 1 && !(bu->cx == x && bu->cy == y)) set_status_battle(bu->a, "No way there.");
@@ -766,8 +563,7 @@ static void place_units(bui *bu)
     soa_bpending p;
     while (!bu->a->quit && soa_battle_pending(bu->b, &p)) {
         bu->cx = p.box_x + 1; bu->cy = p.box_y + 1;
-        scroll_to_cursor(bu);
-        fe_set_status(bu->a, "Select position of %s", p.name);
+            fe_set_status(bu->a, "Select position of %s", p.name);
         if (target_mode(bu, M_PLACE)) {
             int r = soa_battle_deploy(bu->b, p.unit, 0, bu->cx, bu->cy);
             if (r == SOA_BERR_RANGE) fe_set_status(bu->a, "Not in %s's deployment area.", p.name);
@@ -818,7 +614,7 @@ static int next_unit(bui *bu)
         for (int i = 0; i < n; i++) {
             soa_bunit_info u;
             soa_battle_unit(bu->b, ids[i], &u);
-            if (u.moves > 0) { bu->cx = x; bu->cy = y; scroll_to_cursor(bu); return 1; }
+            if (u.moves > 0) { bu->cx = x; bu->cy = y; return 1; }
         }
     }
     return 0;
@@ -827,11 +623,8 @@ static int next_unit(bui *bu)
 /* returns 1 to end the turn, 2 to quit the battle */
 static int battle_menu(bui *bu)
 {
-    const char *opt[] = { "End Turn", "Next Unit", "Auto Move", "Status", "Battle Log", "Quit Battle",
-                          bu->classic ? "Overview Map" : "Classic Map", "Back" };
-    if (!bu->a->pics) opt[6] = "Back";
-    int k = fe_choose_simple(bu->a, "BATTLE", opt, bu->a->pics ? 8 : 7, 0);
-    if (k == 6 && bu->a->pics) { bu->classic = !bu->classic; bu->win.init = 0; scroll_to_cursor(bu); return 0; }
+    const char *opt[] = { "End Turn", "Next Unit", "Auto Move", "Status", "Battle Log", "Quit Battle", "Back" };
+    int k = fe_choose_simple(bu->a, "BATTLE", opt, 7, 0);
     switch (k) {
     case 0: return 1;
     case 1: if (!next_unit(bu)) set_status_battle(bu->a, "Everyone has moved."); return 0;
@@ -873,7 +666,6 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
     bui *bu = &g_bui;
     memset(bu, 0, sizeof *bu);
     bu->a = a; bu->s = s; bu->d = d;
-    bu->classic = a->classic;                    /* battles open in the world map's view */
     bu->io = a->io;
     bu->io.user = bu;
     bu->io.text = b_text;
@@ -913,7 +705,6 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
         soa_bunit_info u;
         if (!soa_battle_unit(bu->b, i, &u) && u.alive && u.side == 3 && u.x >= 0) { bu->cx = u.x; bu->cy = u.y; break; }
     }
-    scroll_to_cursor(bu);
     show_events(bu, "BEFORE YOUR TURN");
     if (my_turn) { fe_chirp(bu->a); place_units(bu); }   /* your turn; reinforcements due */
 

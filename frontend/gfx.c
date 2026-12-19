@@ -58,39 +58,6 @@ void gfx_text(gfx *g, int x, int y, const char *s, uint32_t c)
     }
 }
 
-void gfx_text_shadow(gfx *g, int x, int y, const char *s, uint32_t c)
-{
-    gfx_text(g, x + 1, y + 1, s, 0x000000);
-    gfx_text(g, x, y, s, c);
-}
-
-/* flat-topped hex, HEX_W x HEX_H, top-left at (x, y) */
-static int hex_inset(int r)
-{
-    int d2 = abs(2 * r - (HEX_H - 1));          /* twice the distance from the middle row */
-    return (d2 * (HEX_W / 4) + (HEX_H - 1) / 2) / (HEX_H - 1);
-}
-
-void gfx_hex(gfx *g, int x, int y, uint32_t c)
-{
-    for (int r = 0; r < HEX_H; r++) {
-        int in = hex_inset(r);
-        gfx_fill(g, x + in, y + r, HEX_W - 2 * in, 1, c);
-    }
-}
-
-void gfx_hex_outline(gfx *g, int x, int y, uint32_t c)
-{
-    for (int r = 0; r < HEX_H; r++) {
-        int in = hex_inset(r);
-        if (r == 0 || r == HEX_H - 1) gfx_fill(g, x + in, y + r, HEX_W - 2 * in, 1, c);
-        else {
-            gfx_pset(g, x + in, y + r, c);
-            gfx_pset(g, x + HEX_W - 1 - in, y + r, c);
-        }
-    }
-}
-
 void gfx_clip(gfx *g, int x, int y, int w, int h)
 {
     g->cx0 = x < 0 ? 0 : x; g->cy0 = y < 0 ? 0 : y;
@@ -99,14 +66,3 @@ void gfx_clip(gfx *g, int x, int y, int w, int h)
 
 void gfx_noclip(gfx *g) { g->cx0 = 0; g->cy0 = 0; g->cx1 = g->w; g->cy1 = g->h; }
 
-void gfx_text_big(gfx *g, int x, int y, const char *s, uint32_t c, int k)
-{
-    for (; *s; s++, x += GFX_CW * k) {
-        unsigned ch = (unsigned char)*s;
-        if (ch < 32 || ch > 126) ch = '?';
-        const unsigned char *gl = fe_font[ch - 32];
-        for (int r = 0; r < GFX_CH; r++)
-            for (int b = 0; b < 8; b++)
-                if (gl[r] & (0x80 >> b)) gfx_fill(g, x + b * k, y + r * k, k, k, c);
-    }
-}

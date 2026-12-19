@@ -438,67 +438,7 @@ static int on_battle(void *u, soa_state *s, const soa_data *d, soa_battle_result
     return fe_battle((app *)u, s, d, res);
 }
 
-/* ---- the world map ----
-   The overview is drawn at 1x into its own buffer, the whole map at once, and shown at
-   WZ times the size through the window left of the panel, scrolled to keep the cursor in
-   view. Hex positions below are in that buffer. */
-#define WZ 2
-#define WPAD 4
-#define WBUF_W (WPAD * 2 + SOA_MAP_W * HEX_DX + HEX_W - HEX_DX)
-#define WBUF_H (WPAD * 2 + SOA_MAP_H * HEX_H + HEX_H / 2)
-#define W_PANEL_X 456                               /* the panel is narrower than the battle screen's */
-#define W_VIEW_W (W_PANEL_X / WZ)                   /* the window, in buffer pixels */
-#define W_VIEW_H ((BAR_Y - TOP_H) / WZ)
-static uint32_t g_wbuf[WBUF_W * WBUF_H];
-
-static void hex_origin(const app *a, int x, int y, int *ox, int *oy)
-{
-    (void)a;
-    *ox = WPAD + x * HEX_DX;
-    *oy = WPAD + y * HEX_H + ((x & 1) ? 0 : HEX_H / 2);
-}
-
-static void hex_center(const app *a, int x, int y, int *px, int *py)
-{
-    hex_origin(a, x, y, px, py);
-    *px += HEX_W / 2;
-    *py += HEX_H / 2;
-}
-
-static void side_point(const app *a, int x, int y, int dir, int *px, int *py)
-{
-    int nx, ny, cx, cy, dx, dy;
-    soa_hex_neighbour(x, y, dir, &nx, &ny);
-    hex_center(a, x, y, &cx, &cy);
-    hex_center(a, nx, ny, &dx, &dy);
-    *px = (cx + dx) / 2;
-    *py = (cy + dy) / 2;
-}
-
-static uint32_t base_colour(int t, int detail)
-{
-    switch (t) {
-    case 0: return 0x2850a0;
-    case 1: return 0x78a850;
-    case 2: return detail >= 2 ? 0x988c58 : 0x90a058;
-    case 3: return 0x9c7c48;
-    case 4: return 0x8c8478;
-    case 5: return 0xd8d8e0;
-    default: return 0x606060;
-    }
-}
-
-static uint32_t city_colour(soa_hex_kind k)
-{
-    switch (k) {
-    case SOA_HEX_PLAYER_CITY:   return 0xffd040;
-    case SOA_HEX_VASSAL_CITY:   return 0x60d0e0;
-    case SOA_HEX_ALLY_CITY:     return 0x70e070;
-    case SOA_HEX_DEFEATED_CITY: return 0xa0a0a0;
-    case SOA_HEX_SIEGE_CITY:    return 0xff9030;
-    default:                    return 0xe04040;
-    }
-}
+/* ---- the world map ---- */
 
 static int army_of_leader(const soa_state *s, int leader)
 {
@@ -506,105 +446,6 @@ static int army_of_leader(const soa_state *s, int leader)
         for (int i = 0; i < s->f.army[a].count; i++)
             if (s->f.army[a].unit[i] == leader) return a;
     return -1;
-}
-
-static void draw_hex_fill(app *a, int x, int y)
-{
-    soa_hex_info h;
-    soa_world_hex(a->s, x, y, &h);
-    int ox, oy;
-    hex_origin(a, x, y, &ox, &oy);
-    if (!h.explored) { gfx_hex(&a->g, ox, oy, C_UNSEEN); return; }
-    gfx_hex(&a->g, ox, oy, base_colour(h.base, h.detail));
-    if (h.base == 4 || h.base == 5) {                 /* mountain peak */
-        gfx_line(&a->g, ox + 5, oy + 12, ox + 10, oy + 4, 0x605850);
-        gfx_line(&a->g, ox + 10, oy + 4, ox + 15, oy + 12, 0x605850);
-        gfx_line(&a->g, ox + 9, oy + 5, ox + 11, oy + 5, 0xf0f0f0);
-    } else if (h.base == 3) {                          /* hill */
-        gfx_line(&a->g, ox + 5, oy + 11, ox + 10, oy + 7, 0x705830);
-        gfx_line(&a->g, ox + 10, oy + 7, ox + 15, oy + 11, 0x705830);
-    }
-    for (int l = 0; l < 2; l++) {
-        int f = h.feature[l];
-        uint32_t c = 0;
-        if (f == 1) c = 0x4c8030;          /* brush */
-        else if (f == 2) c = 0x205a20;     /* forest */
-        else if (f == 3) c = 0x604830;     /* mud */
-        else if (f == 4) c = 0xd8c880;     /* sand */
-        else if (f == 5) c = 0xe8f0ff;     /* ice */
-        if (c) {
-            for (int j = 3; j < HEX_H - 3; j += 3)
-                for (int i = 4 + (j % 2) * 2; i < HEX_W - 4; i += 4) {
-                    gfx_pset(&a->g, ox + i, oy + j, c);
-                    if (f == 2) { gfx_pset(&a->g, ox + i + 1, oy + j, c); gfx_pset(&a->g, ox + i, oy + j - 1, c); }
-                }
-        }
-        if (f == 6 || f == 7) {             /* town or fort */
-            gfx_fill(&a->g, ox + 7, oy + 6, 6, 5, f == 6 ? 0xc0a080 : 0x808080);
-            gfx_fill(&a->g, ox + 7, oy + 5, 2, 1, 0x603020);
-        }
-    }
-}
-
-static void draw_hex_lines(app *a, int x, int y, int want_road)
-{
-    soa_hex_info h;
-    soa_world_hex(a->s, x, y, &h);
-    if (!h.explored) return;
-    int cx, cy;
-    hex_center(a, x, y, &cx, &cy);
-    for (int l = 0; l < 2; l++) {
-        int f = h.feature[l];
-        int road = f >= 11 && f <= 13, river = f >= 20 && f <= 23;
-        if (!(want_road ? road : river)) continue;
-        uint32_t c = road ? (f == 13 ? 0xe0c890 : 0xb89868) : 0x4080f0;
-        int sides[2] = { h.side_a[l], h.side_b[l] };
-        for (int k = 0; k < 2; k++) {
-            if (sides[k] < 1 || sides[k] > 6) continue;
-            int px, py;
-            side_point(a, x, y, sides[k], &px, &py);
-            if (river && f >= 22) gfx_thick_line(&a->g, cx, cy, px, py, c);
-            else gfx_line(&a->g, cx, cy, px, py, c);
-        }
-    }
-}
-
-static void draw_hex_icons(app *a, int x, int y)
-{
-    soa_hex_info h;
-    soa_world_hex(a->s, x, y, &h);
-    int ox, oy;
-    hex_origin(a, x, y, &ox, &oy);
-    int px0, py0, px1, py1;
-    if (h.explored && h.city >= 0 && a->s->v10[ROW_10][h.city] == x * 100 + y && a->pics &&
-        soa_pics_bounds(a->pics, SOA_PIC_FEATURE, h.city + 1, 0, &px0, &py0, &px1, &py1)) {
-        /* the city's own FEATURE picture, coloured by who holds it (ARAGON 0464h):
-           yours cyan, vassal light blue, ally green, enemy red */
-        int st = a->s->v10[ROW_STATUS][h.city];
-        int ca = st >= 300 ? 4 : st >= 200 ? 2 : st >= 100 ? 9 : 3;
-        fe_draw_pic_colours(a, SOA_PIC_FEATURE, h.city + 1, ca, 0, ox + (HEX_W - (px1 - px0)) / 2, oy + HEX_H - (py1 - py0), 1);
-    } else if (h.explored && h.city >= 0 && a->s->v10[ROW_10][h.city] == x * 100 + y) {
-        uint32_t c = city_colour(h.kind);
-        gfx_fill(&a->g, ox + 4, oy + 5, 12, 8, 0x202020);
-        gfx_fill(&a->g, ox + 5, oy + 6, 10, 6, c);
-        gfx_fill(&a->g, ox + 5, oy + 3, 2, 3, c);
-        gfx_fill(&a->g, ox + 9, oy + 3, 2, 3, c);
-        gfx_fill(&a->g, ox + 13, oy + 3, 2, 3, c);
-        gfx_fill(&a->g, ox + 9, oy + 9, 2, 3, 0x202020);
-    }
-    if (h.army >= 0 && a->pics && a->s->f.army[h.army].count > 0 &&
-        soa_pics_bounds(a->pics, SOA_PIC_UNIT, a->s->f.types[a->s->f.army[h.army].unit[0]][19], 3, &px0, &py0, &px1, &py1)) {
-        /* the leader's own picture, in your colours (scheme 3) */
-        fe_draw_pic(a, SOA_PIC_UNIT, a->s->f.types[a->s->f.army[h.army].unit[0]][19], 3,
-                    ox + (HEX_W - (px1 - px0)) / 2, oy + HEX_H - 2 - (py1 - py0), 1);
-    } else if (h.army >= 0) {
-        const soa_army *ar = &a->s->f.army[h.army];
-        int ruler = ar->count > 0 && ar->unit[0] == 1;
-        gfx_fill(&a->g, ox + 6, oy + 2, 1, 12, 0xf0f0f0);
-        gfx_fill(&a->g, ox + 7, oy + 2, 8, 6, 0x101010);
-        gfx_fill(&a->g, ox + 7, oy + 3, 7, 4, ruler ? 0x3060ff : 0x5080c0);
-        if (ruler) gfx_fill(&a->g, ox + 9, oy + 4, 3, 2, C_HI);
-    }
 }
 
 static int leader_army(app *a) { return army_of_leader(a->s, a->mover_leader); }
@@ -651,52 +492,6 @@ static int dir_between(int x, int y, int nx, int ny)
         if (soa_hex_neighbour(x, y, d, &ax, &ay) && ax == nx && ay == ny) return d;
     }
     return 0;
-}
-
-static void draw_panel(app *a)
-{
-    soa_state *s = a->s;
-    int x = W_PANEL_X + 4, y = TOP_H + 6;
-    gfx_fill(&a->g, W_PANEL_X, TOP_H, FE_W - W_PANEL_X, BAR_Y - TOP_H, C_PANEL);
-    gfx_fill(&a->g, W_PANEL_X, TOP_H, 1, BAR_Y - TOP_H, C_FRAME);
-    soa_hex_info h;
-    soa_world_hex(s, a->cx, a->cy, &h);
-    fe_text(a, x, y, C_HI, "%s", soa_hex_kind_name(h.kind)); y += 16;
-    if (h.city >= 0 && h.explored) {
-        int c = h.city;
-        fe_text(a, x, y, city_colour(h.kind), "%s", s->city_name[c]); y += 16;
-        if (s->v10[ROW_STATUS][c] < 200) {
-            fe_text(a, x, y, C_TEXT, "Pop %.0f  Tax %d%%", s->population[c], s->v10[ROW_TAX][c]); y += 16;
-            fe_text(a, x, y, C_TEXT, "Mor %d Loy %d Hlth %d", s->v10[ROW_MORALE][c], s->v10[ROW_LOYALTY][c], s->v10[ROW_HEALTH][c]); y += 16;
-            fe_text(a, x, y, C_TEXT, "Recruits %d", s->v10[ROW_RECRUIT][c]); y += 16;
-        }
-    }
-    if (h.explored) {
-        char t[64];
-        int n = snprintf(t, sizeof t, "%s", soa_terrain_name(0, h.base));
-        for (int l = 0; l < 2; l++)
-            if (h.feature[l] && *soa_terrain_name(1, h.feature[l]))
-                n += snprintf(t + n, sizeof t - (size_t)n, " %s", soa_terrain_name(1, h.feature[l]));
-        fe_text(a, x, y, C_DIM, "%.22s", t); y += 16;
-    }
-    fe_text(a, x, y, C_DIM, "Hex %d,%d", a->cx, a->cy); y += 22;
-    if (h.army >= 0) {
-        const soa_army *ar = &s->f.army[h.army];
-        fe_text(a, x, y, C_HI, "Army: %d units", ar->count); y += 16;
-        int men = 0;
-        for (int i = 0; i < ar->count; i++) men += s->f.types[ar->unit[i]][0];
-        fe_text(a, x, y, C_TEXT, "%d men, moves %d", men, soa_world_moves_left(s, h.army)); y += 16;
-        for (int i = 0; i < ar->count && i < 6; i++, y += 16)
-            fe_text(a, x + 8, y, C_TEXT, "%-14.14s %4d", s->f.name[ar->unit[i]], s->f.types[ar->unit[i]][0]);
-        if (ar->count > 6) { fe_text(a, x + 8, y, C_DIM, "and %d more", ar->count - 6); y += 16; }
-    }
-    if (a->moving) {
-        y = BAR_Y - 40;
-        int ai = leader_army(a);
-        int left = ai >= 0 ? soa_world_moves_left(s, ai) : 0;
-        if (a->pathn > 1) fe_text(a, x, y, C_HI, "Cost %d, moves %d", a->path_cost, left);
-        else fe_text(a, x, y, C_BAD, "No route");
-    }
 }
 
 /* ---- the classic view: the original's map window (WINDOW HEXWINDOW 1648h), 10 x 6
@@ -789,76 +584,16 @@ static void draw_world(app *a)
     fe_text(a, 6, 1, C_HI, "%s %d", soa_month_name(s->month), s->year + SOA_YEAR_BASE);
     fe_text(a, 150, 1, C_TEXT, "Gold %.0f", s->gold);
     fe_text(a, 300, 1, C_TEXT, "%s", s->player_name);
-    if (a->classic && a->pics) {
-        draw_world_classic(a);
-        gfx_fill(g, 0, BAR_Y, FE_W, FE_H - BAR_Y, 0x2a3048);
-        if (a->status[0]) fe_text(a, 6, BAR_Y + 2, C_HI, "%s", a->status);
-        else fe_text(a, 6, BAR_Y + 2, C_DIM, a->moving ? "Pick where to go.  OK: march   BACK: cancel"
-                                                       : "OK: orders for this hex   MENU: game menu");
-        return;
-    }
-    /* the map, into its buffer */
-    gfx screen = a->g;
-    a->g.px = g_wbuf; a->g.w = WBUF_W; a->g.h = WBUF_H;
-    gfx_noclip(g);
-    gfx_fill(g, 0, 0, WBUF_W, WBUF_H, C_BG);
-    for (int y = 0; y < SOA_MAP_H; y++) for (int x = 0; x < SOA_MAP_W; x++) draw_hex_fill(a, x, y);
-    for (int y = 0; y < SOA_MAP_H; y++) for (int x = 0; x < SOA_MAP_W; x++) draw_hex_lines(a, x, y, 0);
-    for (int y = 0; y < SOA_MAP_H; y++) for (int x = 0; x < SOA_MAP_W; x++) draw_hex_lines(a, x, y, 1);
-    for (int y = 0; y < SOA_MAP_H; y++) for (int x = 0; x < SOA_MAP_W; x++) draw_hex_icons(a, x, y);
-    if (a->moving && a->pathn > 1) {
-        int ai = leader_army(a), left = ai >= 0 ? soa_world_moves_left(s, ai) : 0, spent = 0;
-        for (int i = 1; i < a->pathn; i++) {
-            int px = a->path[i - 1] % SOA_MAP_W, py = a->path[i - 1] / SOA_MAP_W;
-            int qx = a->path[i] % SOA_MAP_W, qy = a->path[i] / SOA_MAP_W;
-            int prev_spent = spent;
-            spent += soa_world_step_cost(s, px, py, dir_between(px, py, qx, qy));
-            int x0, y0, x1, y1;
-            hex_center(a, px, py, &x0, &y0);
-            hex_center(a, qx, qy, &x1, &y1);
-            uint32_t c = prev_spent < left ? C_HI : 0x806040;
-            gfx_thick_line(g, x0, y0, x1, y1, c);
-            gfx_fill(g, x1 - 2, y1 - 2, 4, 4, c);
-        }
-    }
-    int ox, oy;
-    hex_origin(a, a->cx, a->cy, &ox, &oy);
-    gfx_hex_outline(g, ox, oy, 0xffffff);
-    gfx_hex_outline(g, ox - 1, oy, 0xffffff);
-    /* ... and onto the screen at WZ times the size */
-    a->g = screen;
-    for (int y = 0; y < W_VIEW_H * WZ; y++) {
-        const uint32_t *src = g_wbuf + (size_t)(a->scroll + y / WZ) * WBUF_W + a->scroll_x;
-        uint32_t *dst = a->fb + (size_t)(TOP_H + y) * FE_W;
-        for (int x = 0; x < W_VIEW_W * WZ; x++) dst[x] = src[x / WZ];
-    }
-    gfx_noclip(g);
-    draw_panel(a);
-    /* bottom bar */
+    draw_world_classic(a);
     gfx_fill(g, 0, BAR_Y, FE_W, FE_H - BAR_Y, 0x2a3048);
     if (a->status[0]) fe_text(a, 6, BAR_Y + 2, C_HI, "%s", a->status);
-    else if (a->moving) fe_text(a, 6, BAR_Y + 2, C_DIM, "Pick where to go.  OK: march   BACK: cancel");
-    else fe_text(a, 6, BAR_Y + 2, C_DIM, "OK: orders for this hex   MENU: game menu");
-}
-
-static void keep_cursor_visible(app *a)
-{
-    int ox, oy, m = HEX_H;                             /* keep a hex of map around it */
-    hex_origin(a, a->cx, a->cy, &ox, &oy);
-    if (oy - m < a->scroll) a->scroll = oy - m;
-    if (oy + HEX_H + m > a->scroll + W_VIEW_H) a->scroll = oy + HEX_H + m - W_VIEW_H;
-    if (ox - m < a->scroll_x) a->scroll_x = ox - m;
-    if (ox + HEX_W + m > a->scroll_x + W_VIEW_W) a->scroll_x = ox + HEX_W + m - W_VIEW_W;
-    if (a->scroll > WBUF_H - W_VIEW_H) a->scroll = WBUF_H - W_VIEW_H;
-    if (a->scroll_x > WBUF_W - W_VIEW_W) a->scroll_x = WBUF_W - W_VIEW_W;
-    if (a->scroll < 0) a->scroll = 0;
-    if (a->scroll_x < 0) a->scroll_x = 0;
+    else fe_text(a, 6, BAR_Y + 2, C_DIM, a->moving ? "Pick where to go.  OK: march   BACK: cancel"
+                                                   : "OK: orders for this hex   MENU: game menu");
 }
 
 static void cursor_to(app *a, int x, int y)
 {
     a->cx = x; a->cy = y;
-    keep_cursor_visible(a);
 }
 
 /* ---- saving ---- */
@@ -1188,19 +923,14 @@ static void information_menu(app *a)
 static int game_menu(app *a)
 {
     soa_state *s = a->s;
-    enum { G_END, G_ARMIES, G_CITIES, G_SAVE, G_QUIT, G_INFO, G_MAP, G_SOUND, G_BACK, G_CLASSIC, G_MODERN };
-    const char *opt[11];
-    int act[11], no = 0;
+    enum { G_END, G_ARMIES, G_CITIES, G_SAVE, G_QUIT, G_INFO, G_MAP, G_SOUND, G_BACK };
+    const char *opt[9];
+    int act[9], no = 0;
     opt[no] = "End Month"; act[no++] = G_END;
     opt[no] = "Your Armies"; act[no++] = G_ARMIES;
     opt[no] = "Cities"; act[no++] = G_CITIES;
     opt[no] = "Information"; act[no++] = G_INFO;
-    if (a->pics) {
-        int now = !a->classic ? G_MAP : a->modern && a->mpack ? G_MODERN : G_CLASSIC;
-        if (now != G_CLASSIC) { opt[no] = "Classic Map"; act[no++] = G_CLASSIC; }
-        if (now != G_MODERN && a->mpack) { opt[no] = "Modern Map"; act[no++] = G_MODERN; }
-        if (now != G_MAP) { opt[no] = "Overview Map"; act[no++] = G_MAP; }
-    }
+    if (a->mpack) { opt[no] = a->modern ? "Classic Map" : "Modern Map"; act[no++] = G_MAP; }
     if (a->p->audio) { opt[no] = a->sound ? "Sound Off" : "Sound On"; act[no++] = G_SOUND; }
     opt[no] = "Save Game"; act[no++] = G_SAVE;
     opt[no] = "Quit to Title"; act[no++] = G_QUIT;
@@ -1208,13 +938,7 @@ static int game_menu(app *a)
     int sel = fe_choose_simple(a, "GAME", opt, no, 0);
     int k = sel < 0 ? G_BACK : act[sel];
     if (k == G_INFO) { information_menu(a); return 0; }
-    if (k == G_MAP || k == G_CLASSIC || k == G_MODERN) {
-        a->classic = k != G_MAP;
-        a->modern = k == G_MODERN;
-        a->win.init = 0;
-        keep_cursor_visible(a);
-        return 0;
-    }
+    if (k == G_MAP) { a->modern = !a->modern; a->win.init = 0; return 0; }
     if (k == G_SOUND) { a->sound = !a->sound; fe_chirp(a); return 0; }
     if (k == 0) { { fe_errbeep(a); if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); } }
     else if (k == 1) {
@@ -1287,14 +1011,6 @@ static void draw_title_bg(app *a)
         if (a->p->notice && *a->p->notice) gfx_text(g, 8, FE_H - 18, a->p->notice, 0xe0a040);
         return;
     }
-    /* a sword */
-    gfx_fill(g, 318, 60, 4, 70, 0xd0d8e0);
-    gfx_fill(g, 304, 128, 32, 4, C_HI);
-    gfx_fill(g, 318, 132, 4, 14, 0x805030);
-    gfx_fill(g, 316, 146, 8, 4, C_HI);
-    const char *t = "SWORD OF ARAGON";
-    gfx_text_big(g, (FE_W - (int)strlen(t) * 24) / 2 + 2, 14 + 2, t, 0x000000, 3);
-    gfx_text_big(g, (FE_W - (int)strlen(t) * 24) / 2, 14, t, C_HI, 3);
     if (a->p->notice && *a->p->notice) gfx_text(g, 8, FE_H - 18, a->p->notice, 0xe0a040);
 }
 
@@ -1336,15 +1052,19 @@ int fe_run(const fe_platform *p)
     a->io.battle = on_battle; a->io.icon = on_icon;
 
     char err[256];
-    a->pics = soa_pics_load(p->game_dir);       /* optional: shapes are drawn without them */
+    a->pics = soa_pics_load(p->game_dir);
     a->sound = 1;
-    a->classic = a->pics != NULL;               /* the original's map first; the overview from the menu */
     a->mpack = a->pics ? fe_modern_load(p->game_dir) : NULL;
     a->pic_file = SOA_PIC_FEATURE;
     a->d = soa_data_load(p->game_dir, err, sizeof err);
     if (!a->d) {
         fe_message(a, "CAN'T START", "The game files weren't found in %s.\n%s\n\n"
                 "Copy the folder holding SWORD.EXE from your own copy of the game.", p->game_dir, err);
+        return 1;
+    }
+    if (!a->pics) {                             /* the maps are the original's own drawing */
+        fe_message(a, "CAN'T START", "The picture files (FEATURE.BIN, UNIT.BIN...) weren't found in %s.\n\n"
+                "Copy the folder holding SWORD.EXE from your own copy of the game.", p->game_dir);
         return 1;
     }
     fe_play(a, soa_title_tune(a->d, 0));        /* SWORD 57FEh: the fanfare under the title */
