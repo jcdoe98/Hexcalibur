@@ -74,7 +74,8 @@ void fe_text(app *a, int x, int y, uint32_t c, const char *fmt, ...);
 void fe_panel(app *a, int x, int y, int w, int h, const char *title);
 void fe_draw_bg(app *a);
 void fe_popup(app *a, const char *title, char lines[][MSG_W + 1], int n);
-void fe_show_queue(app *a, const char *title);
+void fe_show_queue(app *a, const char *title);        /* with the original's beep */
+void fe_show_queue_quiet(app *a, const char *title);  /* without */
 void fe_message(app *a, const char *title, const char *fmt, ...);
 int  fe_choose(app *a, const char *title, char head[][MSG_W + 1], int nh, const char *const *opt, int n, int sel);
 int  fe_choose_simple(app *a, const char *title, const char *const *opt, int n, int sel);

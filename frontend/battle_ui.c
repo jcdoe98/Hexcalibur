@@ -451,7 +451,7 @@ static void refresh(bui *bu) { draw_battle(bu->a); fe_present(bu->a); }
 /* results of an order or a turn */
 static void show_events(bui *bu, const char *title)
 {
-    if (bu->a->nmsg) fe_show_queue(bu->a, title);
+    if (bu->a->nmsg) fe_show_queue_quiet(bu->a, title);   /* the original printed these on the line */
 }
 
 /* ---- routes ---- */
@@ -542,7 +542,10 @@ static int pick_units(bui *bu, int x, int y)
 static void report(bui *bu, int r, const char *ok)
 {
     if (r < 0) { set_status_battle(bu->a, soa_battle_error_text(r)); fe_errbeep(bu->a); }
-    else if (ok) set_status_battle(bu->a, ok);
+    else {
+        if (ok) set_status_battle(bu->a, ok);
+        fe_chirp(bu->a);                          /* OrdersDone [B023]: each order of yours */
+    }
     show_events(bu, "");
 }
 
@@ -695,7 +698,7 @@ static void status_screen(bui *bu)
         fe_queue_f(a, "%-16.16s %5d %4d %4d %4d %4d%s", u.name, u.hits, u.men, u.moves, u.morale, u.ammo,
                    u.x < 0 ? " (arriving)" : "");
     }
-    fe_show_queue(a, "STATUS");
+    fe_show_queue_quiet(a, "STATUS");
 }
 
 static int next_unit(bui *bu)

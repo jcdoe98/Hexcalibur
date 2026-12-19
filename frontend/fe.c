@@ -122,6 +122,15 @@ void fe_errbeep(app *a)               /* SOUND 1000, 2 */
     queue(a, buf, soa_sound_render(1000, 2, RATE, buf, RATE / 4));
 }
 
+/* a rest: the original's pauses (DELAY is Speed / 5 + .05 s; Speed starts at 4) */
+static void rest(app *a, double secs)
+{
+    static int16_t buf[RATE * 4];
+    int n = (int)(secs * RATE);
+    if (n > RATE * 4) n = RATE * 4;
+    queue(a, buf, n);
+}
+
 void fe_play(app *a, const char *mml)
 {
     static int16_t buf[RATE * 12];
@@ -210,12 +219,26 @@ void fe_popup(app *a, const char *title, char lines[][MSG_W + 1], int n)
     a->nscene = 0;
 }
 
-void fe_show_queue(app *a, const char *title)
+void fe_show_queue_quiet(app *a, const char *title)
 {
     if (a->nmsg == 0) return;
     int n = a->nmsg;
     a->nmsg = 0;   /* lines stay in place until the next queue_line */
     fe_popup(a, title, a->msg, n);
+}
+
+/* A page the player reads and dismisses: the original's PRINTWAIT ("Press any Key")
+   and PRINTERROR both give the ERRBEEP. Deaths and attrition came up through
+   PRINTWARNING first, which chirps (ARAGON map.bas/month.bas). */
+void fe_show_queue(app *a, const char *title)
+{
+    if (a->nmsg == 0) return;
+    for (int i = 0; i < a->nmsg; i++) {
+        size_t l = strlen(a->msg[i]);
+        if (!strncmp(a->msg[i], "Attrition:", 10) || (l > 10 && !strcmp(a->msg[i] + l - 10, " has died."))) { fe_chirp(a); break; }
+    }
+    fe_errbeep(a);
+    fe_show_queue_quiet(a, title);
 }
 
 void fe_message(app *a, const char *title, const char *fmt, ...)
@@ -998,7 +1021,7 @@ static void walk(app *a)
         int dir = dir_between(x, y, nx, ny);
         if (!dir) break;
         int r = soa_world_move(s, a->d, &a->io, ai, dir, &stopped);
-        if (r < 0) { fe_set_status(a, "%s", soa_world_error_text(r)); fe_errbeep(a); break; }
+        if (r < 0) { fe_set_status(a, "%s", soa_world_error_text(r)); fe_errbeep(a); return; }
         ai = leader_army(a);
         if (ai >= 0) cursor_to(a, s->f.army[ai].x, s->f.army[ai].y);
         draw_world(a);
@@ -1008,6 +1031,7 @@ static void walk(app *a)
         if (s->f.army[ai].x != nx || s->f.army[ai].y != ny) break;   /* a script moved us */
     }
     if (leader_army(a) < 0) fe_set_status(a, "The army is lost.");
+    fe_chirp(a);                                       /* MoveDone [27BD] */
 }
 
 static void move_mode(app *a, int ai)
@@ -1069,19 +1093,19 @@ static void hex_orders(app *a)
     if (k < 0) return;
     switch (act[k]) {
     case A_MOVE:
-        if (soa_world_moves_left(s, h.army) <= 0) { fe_set_status(a, "No Movement Remaining."); fe_errbeep(a); }
+        if (soa_world_moves_left(s, h.army) <= 0) { fe_set_status(a, "No Movement Remaining."); fe_chirp(a); }
         else move_mode(a, h.army);
         break;
     case A_CAMP:
         if (fe_confirm(a, "CAMP", "Camp here? No more moves this month; next month half moves and half losses.")) {
             int r = soa_world_camp(s, h.army);
-            if (r < 0) { fe_set_status(a, "Not Enough Movement Remaining."); fe_errbeep(a); }
+            if (r < 0) { fe_set_status(a, "Not Enough Movement Remaining."); fe_chirp(a); }
             else fe_set_status(a, "The army makes camp.");
         }
         break;
     case A_ARMY: fe_army_screen(a, h.army); break;
     case A_CITY: city_screen(a, h.city); break;
-    case A_END: if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); break;
+    case A_END: { fe_errbeep(a); if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); } break;
     default: break;
     }
 }
@@ -1147,8 +1171,8 @@ static int game_menu(app *a)
     int k = sel < 0 ? G_BACK : act[sel];
     if (k == G_INFO) { information_menu(a); return 0; }
     if (k == G_MAP) { a->classic = !a->classic; a->win.init = 0; return 0; }
-    if (k == G_SOUND) { a->sound = !a->sound; return 0; }
-    if (k == 0) { if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); }
+    if (k == G_SOUND) { a->sound = !a->sound; fe_chirp(a); return 0; }
+    if (k == 0) { { fe_errbeep(a); if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); } }
     else if (k == 1) {
         char lab[SOA_MAX_ARMIES][48];
         const char *o[SOA_MAX_ARMIES];
@@ -1279,6 +1303,10 @@ int fe_run(const fe_platform *p)
     }
     fe_play(a, soa_title_tune(a->d, 0));        /* SWORD 57FEh: the fanfare under the title */
     fe_play(a, soa_title_tune(a->d, 1));
+    rest(a, 4 * 0.85);                          /* FOR i = 1 TO 4: DELAY, while the credits show */
+    fe_play(a, soa_title_tune(a->d, 2));        /* SWORD 5981h: the answering phrase */
+    rest(a, 4 * 0.85);
+    fe_chirp(a);                                /* TitleDone [0CFE] */
     while (!a->quit) {
         const char *opt[3];
         int act[3], n = 0;
