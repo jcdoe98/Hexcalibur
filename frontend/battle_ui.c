@@ -184,14 +184,14 @@ static void draw_classic_bar(bui *bu)
 {
     gfx *g = &bu->a->g;
     gfx_fill(g, 0, BAR_Y, FE_W, FE_H - BAR_Y, 0x482a30);
-    if (bu->a->status[0]) { fe_text(bu->a, 6, BAR_Y + 2, C_HI, "%s", bu->a->status); return; }
+    if (bu->a->status[0]) { fe_text_bar(bu->a, 6, BAR_Y + 2, C_HI, "%s", bu->a->status); return; }
     int ids[64], n = units_here(bu, bu->cx, bu->cy, ids, 64, 0);
     if (n > 0) {
         soa_bunit_info u;
         soa_battle_unit(bu->b, ids[0], &u);
-        fe_text(bu->a, 6, BAR_Y + 2, C_TEXT, "%s%s  Hits %d/%d  Mv %d/%d  Mor %d", u.name, n > 1 ? " +" : "",
+        fe_text_bar(bu->a, 6, BAR_Y + 2, C_TEXT, "%s%s  Hits %d/%d  Mv %d/%d  Mor %d", u.name, n > 1 ? " +" : "",
                 u.hits, u.max_hits, u.moves, u.max_moves, u.morale);
-    } else fe_text(bu->a, 6, BAR_Y + 2, C_DIM, "Hex %d,%d  height %d   OK: orders  MENU: battle menu", bu->cx, bu->cy,
+    } else fe_text_bar(bu->a, 6, BAR_Y + 2, C_DIM, "Hex %d,%d  height %d   OK: orders  MENU: battle menu", bu->cx, bu->cy,
                    soa_battle_elevation(bu->b, bu->cx, bu->cy));
 }
 
@@ -204,11 +204,11 @@ static void draw_battle(app *a)
     gfx_noclip(g);
     gfx_fill(g, 0, 0, FE_W, FE_H, C_BG);
     gfx_fill(g, 0, 0, FE_W, TOP_H, 0x482a30);
-    fe_text(a, 6, 1, C_HI, "Turn %d", in.turn);
-    fe_text(a, 80, 1, C_TEXT, "%s", in.map ? in.map : "");
+    fe_text_bar(a, 6, 1, C_HI, "Turn %d", in.turn);
+    fe_text_bar(a, 80, 1, C_TEXT, "%s", in.map ? in.map : "");
     int foe = in.vp[0] + in.vp[2], you = in.vp[1] + in.vp[3];
-    fe_text(a, 220, 1, C_TEXT, "VP you %d  foe %d", you, foe);
-    fe_text(a, 400, 1, C_TEXT, "War chest %.0f", in.gold[3]);
+    fe_text_bar(a, 220, 1, C_TEXT, "VP you %d  foe %d", you, foe);
+    fe_text_bar(a, 400, 1, C_TEXT, "War chest %.0f", in.gold[3]);
     {                                   /* HEXWAR's own map drawing (DRAWHEX), twice the size */
         fe_window_follow(&bu->win, bu->cx, bu->cy, BM - 1, BM - 1);
         static int cells[4][BM][BM];

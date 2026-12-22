@@ -105,8 +105,11 @@ The core reads **your own original game files** at runtime and contains no game 
   - cities: your art, the original's name plate, outlined blue if yours, red if opponent or under siege
   - effects (game menu: Effects: Light / Full): Light = clouds, motes, soft light shafts; Full adds haze,
     tilt-shift, bloom, vignette
+  - clouds gather over mountains and mountain tops (world map and battles)
   - battles in Modern mode: the same look on the battle map; one modern figure per stack in its side's colour
     (the original's red / green / magenta / cyan), outlined blue for friends, red for foes
+- Fonts: Cinzel (SIL OFL, baked by tools/bake_ui_fonts.py into frontend/font_ui.h) for menus, titles and the
+  top and bottom bars; other text keeps the 8x16 font
 - Linux: docs/LINUX.md (untested)
 - decomp/ moved to a separate private repo (jcdoe98/Hexcalibur-decomp), removed from this
   repo's history; decomp/... paths in docs and comments refer to it

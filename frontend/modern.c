@@ -528,9 +528,12 @@ static const fx_preset *fx = &FX_LIGHT;
 /* ---- clouds: soft white patches drifting over the map, their shadows on the ground ----
    density from noise in map coordinates, worked out at quarter size and smoothed up;
    the wind moves them with the water clock (a->anim) */
+enum { CQW = MODERN_W / 4 + 2, CQH = MODERN_H / 4 + 2 };
+static float mtng[CQW * CQH];                           /* how mountainous the ground is around each cloud sample, 0-1 */
+
 static void clouds(uint32_t *out, int sx, int sy, int anim)
 {
-    enum { QW = MODERN_W / 4 + 2, QH = MODERN_H / 4 + 2 };
+    enum { QW = CQW, QH = CQH };
     static float cd[QW * QH], sd[QW * QH];
     double drift = anim * 0.8;                           /* map pixels per tenth of a second */
     for (int j = 0; j < QH; j++)
@@ -538,7 +541,8 @@ static void clouds(uint32_t *out, int sx, int sy, int anim)
             double wx = sx * 64 + i * 4 - drift, wy = sy * 64 + j * 4 - drift * 0.35;
             double n = fbm(wx / 230.0 + 31.7, wy / 230.0 + 11.3);
             double m = fbm((wx + 46) / 230.0 + 31.7, (wy + 70) / 230.0 + 11.3);   /* the cloud that shades here */
-            double c = (n - 0.56) / 0.16, h = (m - 0.56) / 0.16;
+            double lo = 0.56 - 0.2 * mtng[j * QW + i];        /* more cloud over the mountains */
+            double c = (n - lo) / 0.16, h = (m - lo) / 0.16;
             cd[j * QW + i] = (float)(c < 0 ? 0 : c > 1 ? 1 : c * c * (3 - 2 * c));
             sd[j * QW + i] = (float)(h < 0 ? 0 : h > 1 ? 1 : h * h * (3 - 2 * h));
         }
@@ -676,7 +680,8 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
     const soa_state *s = m->s;
     load_art(a);
     fx = fx_presets[a->fx_full ? 1 : 0];                 /* the game menu's Effects: Light / Full */
-    static unsigned char wm[MODERN_W * MODERN_H], grid[MODERN_W * MODERN_H], fogm[MODERN_W * MODERN_H], topm[MODERN_W * MODERN_H];   /* water (1) / land (2); cell edges */
+    static unsigned char wm[MODERN_W * MODERN_H], grid[MODERN_W * MODERN_H], fogm[MODERN_W * MODERN_H], topm[MODERN_W * MODERN_H];
+    static unsigned char mtm[MODERN_W * MODERN_H];       /* mountain and summit ground, for the clouds */   /* water (1) / land (2); cell edges */
     static short dist[MODERN_W * MODERN_H];
     static uint32_t cache[MODERN_W * MODERN_H];          /* the ground with the still sea, kept for water ticks */
     static float phase[MODERN_W * MODERN_H], falpha[MODERN_W * MODERN_H];
@@ -687,6 +692,7 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
     memset(grid, 0, sizeof grid);
     memset(fogm, 0, sizeof fogm);
     memset(topm, 0, sizeof topm);
+    memset(mtm, 0, sizeof mtm);
     for (int i = 0; i < MODERN_W * MODERN_H; i++) out[i] = 0;      /* off the map: black, as the classic */
     for (int x = sx; x <= sx + 9 && x < m->w; x++)
         for (int y = sy; y <= sy + 5 && y < m->h; y++) {
@@ -713,6 +719,7 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
                     if (!fogged) wm[Y * MODERN_W + X] = cc == WATER ? 1 : 2;     /* with its neighbours', an outline */
                     grid[Y * MODERN_W + X] = i == 0 || j == 0;
                     topm[Y * MODERN_W + X] = !fogged && cc == TOP;
+                    mtm[Y * MODERN_W + X] = !fogged && (cc == TOP || cc == MOUNT);
                     fogm[Y * MODERN_W + X] = (unsigned char)fogged;
                 }
         }
@@ -784,6 +791,21 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
             phase[i] = (float)(wy * 0.35 + wx * 0.08 + fbm(wx / 40.0, wy / 40.0) * 9.0);
         }
     memcpy(cache, out, sizeof cache);
+    {   /* how mountainous it is around each cloud sample: the share of mountain ground within ~40 px */
+        static int sat[(MODERN_W + 1) * (MODERN_H + 1)];
+        for (int y = 0; y <= MODERN_H; y++)
+            for (int x = 0; x <= MODERN_W; x++)
+                sat[y * (MODERN_W + 1) + x] = x == 0 || y == 0 ? 0 : mtm[(y - 1) * MODERN_W + x - 1] + sat[(y - 1) * (MODERN_W + 1) + x]
+                                              + sat[y * (MODERN_W + 1) + x - 1] - sat[(y - 1) * (MODERN_W + 1) + x - 1];
+        for (int j = 0; j < CQH; j++)
+            for (int i = 0; i < CQW; i++) {
+                int x0 = i * 4 - 40, y0 = j * 4 - 40, x1 = i * 4 + 40, y1 = j * 4 + 40;
+                x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > MODERN_W ? MODERN_W : x1; y1 = y1 > MODERN_H ? MODERN_H : y1;
+                int area = (x1 - x0) * (y1 - y0);
+                int n = sat[y1 * (MODERN_W + 1) + x1] - sat[y0 * (MODERN_W + 1) + x1] - sat[y1 * (MODERN_W + 1) + x0] + sat[y0 * (MODERN_W + 1) + x0];
+                mtng[j * CQW + i] = area > 0 ? (float)n / (float)area : 0;
+            }
+    }
     {
         static uint32_t ln[320 * 176];                   /* the original's line drawings, at 1x */
         soa_canvas lc = { ln, 320, 176 };

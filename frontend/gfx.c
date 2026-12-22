@@ -1,6 +1,7 @@
 /* Software drawing into the front end's frame */
 #include "gfx.h"
 #include "font8x16.h"
+#include "font_ui.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -66,3 +67,43 @@ void gfx_clip(gfx *g, int x, int y, int w, int h)
 
 void gfx_noclip(gfx *g) { g->cx0 = 0; g->cy0 = 0; g->cx1 = g->w; g->cy1 = g->h; }
 
+static void ui_font(int font, const unsigned char **w, const unsigned char (**off)[2], const unsigned char **px)
+{
+    if (font == GFX_BAR) { *w = ui_bar_w; *off = ui_bar_off; *px = ui_bar_px; }
+    else { *w = ui_menu_w; *off = ui_menu_off; *px = ui_menu_px; }
+}
+
+int gfx_text_ui_width(const char *s, int font)
+{
+    const unsigned char *w, (*off)[2], *px;
+    ui_font(font, &w, &off, &px);
+    int n = 0;
+    for (; *s; s++) {
+        unsigned ch = (unsigned char)*s;
+        if (ch < 32 || ch > 126) ch = '?';
+        n += w[ch - 32];
+    }
+    return n;
+}
+
+void gfx_text_ui(gfx *g, int x, int y, const char *s, uint32_t c, int font)
+{
+    const unsigned char *w, (*off)[2], *px;
+    ui_font(font, &w, &off, &px);
+    for (; *s; s++) {
+        unsigned ch = (unsigned char)*s;
+        if (ch < 32 || ch > 126) ch = '?';
+        int gw = w[ch - 32], o = off[ch - 32][0] | off[ch - 32][1] << 8;
+        for (int r = 0; r < 16; r++)
+            for (int i = 0; i < gw; i++) {
+                int al = px[o + r * gw + i], X = x + i, Y = y + r;
+                if (!al || X < g->cx0 || Y < g->cy0 || X >= g->cx1 || Y >= g->cy1) continue;
+                uint32_t b = g->px[Y * g->w + X];
+                unsigned R = ((c >> 16 & 255) * al + (b >> 16 & 255) * (255 - al)) / 255;
+                unsigned G = ((c >> 8 & 255) * al + (b >> 8 & 255) * (255 - al)) / 255;
+                unsigned B = ((c & 255) * al + (b & 255) * (255 - al)) / 255;
+                g->px[Y * g->w + X] = R << 16 | G << 8 | B;
+            }
+        x += gw;
+    }
+}

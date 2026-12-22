@@ -76,6 +76,17 @@ void fe_text(app *a, int x, int y, uint32_t c, const char *fmt, ...)
     gfx_text(&a->g, x, y, buf, c);
 }
 
+/* text in the top and bottom bars' font */
+void fe_text_bar(app *a, int x, int y, uint32_t c, const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    gfx_text_ui(&a->g, x, y, buf, c, GFX_BAR);
+}
+
 void fe_panel(app *a, int x, int y, int w, int h, const char *title)
 {
     gfx_fill(&a->g, x + 3, y + 3, w, h, 0x000000);
@@ -83,10 +94,10 @@ void fe_panel(app *a, int x, int y, int w, int h, const char *title)
     gfx_box(&a->g, x, y, w, h, C_FRAME);
     gfx_box(&a->g, x + 2, y + 2, w - 4, h - 4, 0x404868);
     if (title && *title) {
-        int tw = (int)strlen(title) * GFX_CW;
+        int tw = gfx_text_ui_width(title, GFX_MENU);
         gfx_fill(&a->g, x + (w - tw) / 2 - 6, y - 8, tw + 12, 18, C_PANEL);
         gfx_box(&a->g, x + (w - tw) / 2 - 6, y - 8, tw + 12, 18, C_FRAME);
-        gfx_text(&a->g, x + (w - tw) / 2, y - 7, title, C_HI);
+        gfx_text_ui(&a->g, x + (w - tw) / 2, y - 7, title, C_HI, GFX_MENU);
     }
 }
 
@@ -262,7 +273,10 @@ int fe_choose(app *a, const char *title, char head[][MSG_W + 1], int nh,
     if (n <= 0) return -1;
     const int vis_opt = 12;
     int wch = 24;
-    for (int i = 0; i < n; i++) if ((int)strlen(opt[i]) + 4 > wch) wch = (int)strlen(opt[i]) + 4;
+    for (int i = 0; i < n; i++) {                                /* the menu font is proportional: measure */
+        int need = (gfx_text_ui_width(opt[i], GFX_MENU) + GFX_CW - 1) / GFX_CW + 4;
+        if (need > wch) wch = need;
+    }
     for (int i = 0; i < nh; i++) if ((int)strlen(head[i]) + 2 > wch) wch = (int)strlen(head[i]) + 2;
     if (wch > MSG_W + 4) wch = MSG_W + 4;
     int hshow = nh > 10 ? 10 : nh, htop = 0;
@@ -284,7 +298,7 @@ int fe_choose(app *a, const char *title, char head[][MSG_W + 1], int nh,
         for (int i = 0; i < rows; i++, yy += GFX_CH) {
             int k = otop + i;
             if (k == sel) gfx_fill(&a->g, x + 6, yy - 1, w - 12, GFX_CH + 1, C_SEL);
-            gfx_text(&a->g, x + 16, yy, opt[k], k == sel ? C_HI : C_TEXT);
+            gfx_text_ui(&a->g, x + 16, yy, opt[k], k == sel ? C_HI : C_TEXT, GFX_MENU);
         }
         fe_present(a);
         int key = fe_wait(a);
@@ -582,13 +596,13 @@ static void draw_world(app *a)
     gfx_fill(g, 0, 0, FE_W, FE_H, C_BG);
     /* top bar */
     gfx_fill(g, 0, 0, FE_W, TOP_H, 0x2a3048);
-    fe_text(a, 6, 1, C_HI, "%s %d", soa_month_name(s->month), s->year + SOA_YEAR_BASE);
-    fe_text(a, 150, 1, C_TEXT, "Gold %.0f", s->gold);
-    fe_text(a, 300, 1, C_TEXT, "%s", s->player_name);
+    fe_text_bar(a, 6, 1, C_HI, "%s %d", soa_month_name(s->month), s->year + SOA_YEAR_BASE);
+    fe_text_bar(a, 150, 1, C_TEXT, "Gold %.0f", s->gold);
+    fe_text_bar(a, 300, 1, C_TEXT, "%s", s->player_name);
     draw_world_classic(a);
     gfx_fill(g, 0, BAR_Y, FE_W, FE_H - BAR_Y, 0x2a3048);
-    if (a->status[0]) fe_text(a, 6, BAR_Y + 2, C_HI, "%s", a->status);
-    else fe_text(a, 6, BAR_Y + 2, C_DIM, a->moving ? "Pick where to go.  OK: march   BACK: cancel"
+    if (a->status[0]) fe_text_bar(a, 6, BAR_Y + 2, C_HI, "%s", a->status);
+    else fe_text_bar(a, 6, BAR_Y + 2, C_DIM, a->moving ? "Pick where to go.  OK: march   BACK: cancel"
                                                    : "OK: orders for this hex   MENU: game menu");
 }
 

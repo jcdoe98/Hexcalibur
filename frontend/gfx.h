@@ -18,6 +18,11 @@ void gfx_box(gfx *g, int x, int y, int w, int h, uint32_t c);
 void gfx_line(gfx *g, int x0, int y0, int x1, int y1, uint32_t c);
 void gfx_thick_line(gfx *g, int x0, int y0, int x1, int y1, uint32_t c);
 void gfx_text(gfx *g, int x, int y, const char *s, uint32_t c);
+/* the UI fonts (frontend/font_ui.h): GFX_MENU (menus, titles), GFX_BAR (top and
+   bottom bars). Proportional, 16 px tall, smooth edges blended over what is there */
+enum { GFX_MENU, GFX_BAR };
+void gfx_text_ui(gfx *g, int x, int y, const char *s, uint32_t c, int font);
+int  gfx_text_ui_width(const char *s, int font);
 void gfx_clip(gfx *g, int x, int y, int w, int h);
 void gfx_noclip(gfx *g);
 #endif

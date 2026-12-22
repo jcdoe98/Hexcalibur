@@ -62,6 +62,7 @@ typedef struct app {
 
 
 void fe_present(app *a);
+void fe_text_bar(app *a, int x, int y, uint32_t c, const char *fmt, ...);   /* the bars' font */
 void fe_set_status(app *a, const char *fmt, ...);
 int  fe_wait(app *a);
 void fe_queue_line(app *a, const char *line);
