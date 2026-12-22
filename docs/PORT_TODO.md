@@ -25,15 +25,15 @@ this file lists what is still open.
 ## World (ARAGON)
 
 ## Front end, modern mode (2026-12-19)
-- [ ] Check on the TV: the move tint (yellow in moves, orange by force march) and enemy
+- [x] (dropped 2026-12-21, modern mode removed) Check on the TV: the move tint (yellow in moves, orange by force march) and enemy
   figures recoloured to their side. Built, never seen on screen.
 - [ ] Deployment: a scripted headless run stalled at "Select position of 2nd Javelins".
   Unconfirmed whether that's the script pressing OK on a spot that unit can't take, or a bug.
-- [ ] Art: everything in the modern pack is a placeholder (img2img takes, unit take A);
+- [x] (dropped 2026-12-21, modern mode removed) Art: everything in the modern pack is a placeholder (img2img takes, unit take A);
   the description-based route is ~/Projects/Sword-of-Aragon-modern-art/describe.py.
 - [ ] Battle event log line instead of popups for small events (scoped, not built).
 - [ ] Tutorial: goal card, first-time guides, Rules page from RULES.txt, guides on by
   default (scoped and agreed; text is the user's to write).
-- [ ] Stricter gate (optional): check the original files' SHA-256 before loading the pack.
+- [x] (dropped 2026-12-21, modern mode removed) Stricter gate (optional): check the original files' SHA-256 before loading the pack.
 - [ ] Linux build: never compiled with gcc (docs/LINUX.md says untested).
 

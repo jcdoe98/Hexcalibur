@@ -86,27 +86,11 @@ The core reads **your own original game files** at runtime and contains no game 
   - CHIRP on warnings (deaths, attrition, No Movement Remaining), end of a march,
     Sound On, each battle order
   - not done: the computer's melee chirps during enemy turns
-- Map views: Classic (the original's map window, default) and Modern; same for battles
 - Removed: the port's own overview maps (world and battle) and every drawn stand-in
   (hex fills, drawn cities, armies, units, the drawn title sword)
 - The game now needs the original picture files too (FEATURE.BIN, UNIT.BIN...);
   without them it stops with a message, as for SWORD.EXE
-- Modern Map (needs a "modern" folder in the game folder)
-  - layout, roads, rivers, fog from the original's drawing code; only the art changes
-  - ground textures per cell, grid lines on land, flat blue water, solid shores
-  - tan trails and paths, cobble roads
-  - modern city pictures; names are each city's original plate, holder's colour
-  - the ruler's army shows a modern figure (one per class)
-- Modern battles (in Modern mode)
-  - same art on the battle map
-  - modern unit figures per picture class, teal recoloured to each side, stack count
-  - unit card: men, hits, morale, moves, ammo
-  - reachable hexes tinted while moving: yellow in moves, orange by force march (untested)
-  - VP shown against the 50 needed to take a city
-- Art pack tools
-  - tools/modern_pack.py: PNGs (feature_NN, unit_NN, tex_NAME) to the game's PAM files
-  - the pack loads only after the original game files have loaded
-  - current art is placeholder
+- Modern mode removed (modern map, modern battles, tools/modern_pack.py); the original's view only
 - Linux: docs/LINUX.md (untested)
 - decomp/ moved to a separate private repo (jcdoe98/Hexcalibur-decomp), removed from this
   repo's history; decomp/... paths in docs and comments refer to it

@@ -11,4 +11,3 @@ warnings on macOS with the same Makefile and strict flags, and the code is plain
 - You need your own copy of the game: the folder with SWORD.EXE, ARAGON.EXE, HEXWAR.EXE,
   the .BIN pictures, the script files and TERRAIN (the GOG install has them).
 - Keys: arrows move, Enter is OK, Escape is Back, Tab (or M) is the menu.
-- Modern map: put a `modern` folder (tools/modern_pack.py) in the game folder.

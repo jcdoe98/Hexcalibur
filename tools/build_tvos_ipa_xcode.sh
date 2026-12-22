@@ -3,7 +3,7 @@
 #
 #   tools/build_tvos_ipa_xcode.sh GAME_DIR [OUT.ipa]
 #
-# GAME_DIR is your Sword of Aragon folder; its "modern" folder (tools/modern_pack.py) goes in too.
+# GAME_DIR is your Sword of Aragon folder.
 set -e
 GAME=${1:?usage: $0 GAME_DIR [OUT.ipa]}
 OUT=${2:-$HOME/Downloads/SwordOfAragon.ipa}
@@ -13,7 +13,7 @@ W=$ROOT/build-tvos-xcode
 rm -rf "$W"; mkdir -p "$W/obj"
 RES=$(clang -print-resource-dir)
 for f in "$ROOT"/src/*.c "$ROOT"/frontend/fe.c "$ROOT"/frontend/battle_ui.c "$ROOT"/frontend/units_ui.c \
-         "$ROOT"/frontend/modern.c "$ROOT"/frontend/gfx.c "$ROOT"/frontend/plat_tvos.c; do
+         "$ROOT"/frontend/gfx.c "$ROOT"/frontend/plat_tvos.c; do
     clang --target=arm64-apple-tvos13.0 -std=c99 -O2 -nostdinc -isystem "$RES/include" \
           -isystem "$ROOT/platform/apple/darwin/include" -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/frontend" \
           -Wno-incompatible-sysroot -c "$f" -o "$W/obj/$(basename "$f" .c).o"
