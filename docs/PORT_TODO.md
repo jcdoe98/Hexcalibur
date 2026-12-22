@@ -36,7 +36,7 @@ this file lists what is still open.
 - [ ] Some early unit picks (01, 04, 07) keep a thin pink line at the feet
 - [ ] Shore pieces (33-44) not drawn; crinkly shores stand in
 - [x] (2026-12-22) Unit figures: all 28 classes picked
-- [ ] Terrain value 5 (the classic map's red/brown dither) drawn plain brown
+- [x] (2026-12-22) Terrain value 5 (mountain tops, battle maps only): tex_top, icy spikes, snow
 - [x] (2026-12-22) Modern battles: map look, unit figures, side colours and outlines
 
 ## Front end, modern mode (2026-12-19)

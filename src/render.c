@@ -128,16 +128,16 @@ static void draw_cell(win *w, const soa_pics *p, const int *cells, int layers, i
             else if (lt == 23) path(w, cx, cy, a, b, 2, 1, 0x1122);
             else {                                       /* the rest in the original's own colours (tag 0) */
                 w->tag = 0;
-                if (lt == 3 && !w->no_mud)
+                if (lt == 3 && !w->no_mud) {
                     for (int g = 0; g <= a && g < 4; g++)
                         for (int i = 0; i < 3; i++) rect(w, cx + spots3[g][i][0], cy + spots3[g][i][1], cx + spots3[g][i][0] + 7, cy + spots3[g][i][1] + 2, 10, 0x66);
-                else if (lt == 4 && !w->no_mud)
+                } else if (lt == 4 && !w->no_mud) {
                     for (int g = 0; g <= a && g < 4; g++)
                         for (int i = 0; i < 3; i++)
                             if (spots4[g][i][0] != 99) rect(w, cx + spots4[g][i][0], cy + spots4[g][i][1], cx + spots4[g][i][0] + 9, cy + spots4[g][i][1] + 5, 5, 0x66);
-                else if (lt == 7)
+                } else if (lt == 7) {
                     for (int sd = 1; sd <= 6; sd++) side_band(w, cx, cy, sd, a * 2 + 1, 2, 0x4488);
-                else if (lt >= 16 && lt <= 19) {
+                } else if (lt >= 16 && lt <= 19) {
                     static const int md[4] = { 8, 2, 9, 5 }, col[4] = { 0x44, 0x44, 0x4400, 4 }, wd[4] = { 3, 3, 5, 5 };
                     if (a > 0) side_band(w, cx, cy, a, wd[lt - 16], md[lt - 16], col[lt - 16]);
                     if (b > 0) side_band(w, cx, cy, b, wd[lt - 16], md[lt - 16], col[lt - 16]);

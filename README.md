@@ -92,13 +92,14 @@ The core reads **your own original game files** at runtime and contains no game 
   without them it stops with a message, as for SWORD.EXE
 - Modern mode removed (modern map, modern battles, tools/modern_pack.py); the original's view only
 - Modern Map restarted (game menu: Modern Map / Classic Map; classic is the default)
-  - ground: plains grass green, forest cells green, mountain tops rust red, mud dark brown, sand yellowish brown,
-    rough/hills/mountains brown, thin cell outlines, light dither
-  - fog: grey swirls that turn slowly; crinkly edges between ground types
+  - ground textures from GAME/modern (tex_plain, tex_grass for forest, tex_earth for rough and hills, tex_top for
+    mountain tops, with icy spikes and falling snow); mountains bare rock; mud and sand coloured; thin cell outlines
+  - fog: grey swirls that turn slowly, a soft cloud-like edge over explored ground; crinkly edges between ground types
   - sea: modern blues shaded by depth, foam along the coast, ripples that move (a 0.1 s tick on the world map, Mac and TV)
   - roads and rivers in the original's shapes, solid colours; paths and roads grey, trails tan
   - mud: small drawn puddles on the original's mud spots; sand: tex_sand.pam ovals on its spots; forts, walls in the original's colours
-  - art from GAME/modern (tools/modern_pack.py): rough, hills, mountains, brush, trees, houses; trees drawn on top
+  - art from GAME/modern (tools/modern_pack.py): rough, hills, mountains, brush, trees, houses; trees drawn on top;
+    every picture shrunk to the original's own size and place (its visible part, bottom-centred)
   - the army leader shows its class's modern figure, shrunk to fit its cell
   - cities: your art, the original's name plate, outlined blue if yours, red if opponent or under siege
   - effects (game menu: Effects: Light / Full): Light = clouds, motes, soft light shafts; Full adds haze,

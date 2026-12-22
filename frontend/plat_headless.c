@@ -80,6 +80,6 @@ int main(int argc, char **argv)
     snprintf(save, sizeof save, "%s%s", argv[2], n && argv[2][n - 1] != '/' ? "/" : "");
     unsigned long seed = argc > 5 ? strtoul(argv[5], NULL, 10) : 12345;
     if (h.shot && !h.shot[0]) h.shot = NULL;
-    fe_platform p = { &h, hl_wait, hl_present, NULL, argv[1], save, seed, NULL, NULL };
+    fe_platform p = { &h, hl_wait, hl_present, NULL, argv[1], save, seed, NULL, NULL, NULL };
     return fe_run(&p);
 }

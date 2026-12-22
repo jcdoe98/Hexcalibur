@@ -28,21 +28,73 @@
 #define PLAIN 0x93b85a                      /* plain cells: grass green, a little yellower than forest */
 #define TOP   0x8a3424                      /* mountain tops: rust red, as the classic draws them red */
 #define MUD   0x5a3a1e                      /* mud cells: dark brown */
+#define ROUGH 0xa07a4a                      /* rough: the grass with more dirt (marker; drawn by textured) */
+#define HILL  0x8a6e44                      /* hills: grassy brown (marker) */
+#define MOUNT 0x857868                      /* mountains: bare rock */
 #define SAND  0xc8a25a                      /* sand cells: yellowish brown */
 #define FOG   0x6e7076                      /* unexplored (swirled by fog_at) */
 
 static uint32_t darker(uint32_t c) { return (c >> 1) & 0x7f7f7f; }
 
-/* a light texture for the land and forest ground: 2 of every 16 pixels (4 x 4 ordered
-   pattern, in map coordinates) a shade lighter or darker */
+static double fbm(double x, double y);
+static double lattice(int x, int y);
+typedef struct { uint32_t *px; int w, h; } img;
+static img grass;                                       /* modern/tex_grass.pam: plains and forest ground */
+static img earth;                                       /* modern/tex_earth.pam: rough and hill ground */
+static img plain, top;                                  /* modern/tex_plain.pam, tex_top.pam: plains, mountain tops */
+
+/* a simple ground texture, in map coordinates. Grass: two greens mixed (yellower and deeper)
+   with soft patches of bare dirt showing through, which gives it depth; bare ground: soft
+   mottling and the odd pebble. Both get a fine 2 px grain. */
+static uint32_t mix(uint32_t a, uint32_t b, double t)
+{
+    if (t <= 0) return a;
+    if (t >= 1) return b;
+    return (uint32_t)((a >> 16 & 255) * (1 - t) + (b >> 16 & 255) * t) << 16 |
+           (uint32_t)((a >> 8 & 255) * (1 - t) + (b >> 8 & 255) * t) << 8 | (uint32_t)((a & 255) * (1 - t) + (b & 255) * t);
+}
+
+static uint32_t tex_at(const img *t, int wx, int wy)
+{
+    return t->px[(wy % t->h + t->h) % t->h * t->w + (wx % t->w + t->w) % t->w] & 0xffffff;
+}
+
 static uint32_t textured(uint32_t c, int wx, int wy)
 {
-    static const unsigned char bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-    int b = bayer[wy & 3][wx & 3], d = b == 0 ? 14 : b == 9 ? -14 : 0;
-    if (!d) return c;
-    int r = (int)(c >> 16 & 255) + d, g = (int)(c >> 8 & 255) + d, bl = (int)(c & 255) + d;
-    r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; bl = bl < 0 ? 0 : bl > 255 ? 255 : bl;
-    return (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)bl;
+    if (c == PLAIN && plain.px) return tex_at(&plain, wx, wy);   /* grassland */
+    if (c == TOP && top.px) return tex_at(&top, wx, wy);         /* summit rock and snow */
+    uint32_t base = c;
+    if ((c == PLAIN || c == FOREST || c == ROUGH || c == HILL) && grass.px) {   /* the grass texture, by map position */
+        uint32_t t = grass.px[(wy % grass.h + grass.h) % grass.h * grass.w + (wx % grass.w + grass.w) % grass.w] & 0xffffff;
+        if (c == FOREST) return mix(t, 0x1e3a14, 0.18);  /* forest ground a little deeper */
+        if ((c == ROUGH || c == HILL) && earth.px) {      /* the earth texture; hills a little darker */
+            uint32_t e = earth.px[(wy % earth.h + earth.h) % earth.h * earth.w + (wx % earth.w + earth.w) % earth.w] & 0xffffff;
+            return c == HILL ? mix(e, 0x2a1a0c, 0.22) : e;
+        }
+        return t;
+    }
+    if (c == MOUNT) {                                     /* bare rock: grey-brown, mottled, with darker cracks */
+        double f = 0.85 + 0.3 * fbm(wx / 18.0 + 2.2, wy / 18.0 + 6.6);
+        if (fbm(wx / 6.0 + 9.9, wy / 6.0 + 1.1) > 0.68) f *= 0.82;
+        return mix(0, MOUNT, f > 1 ? 1 : f) | 0;
+    }
+    if (c == PLAIN || c == FOREST) {
+        double tone = fbm(wx / 40.0 + 11.3, wy / 40.0 + 4.1);              /* yellower here, deeper there */
+        base = mix(c == PLAIN ? 0x8cb655 : 0x7cb04f, c == PLAIN ? 0x9cbd5b : 0x8ab857, (tone - 0.3) / 0.4);
+        /* dirt as fine flecks between the grass, a few pixels each, thicker in some areas */
+        double wear = fbm(wx / 60.0 + 51.7, wy / 60.0 + 23.9);
+        double fleck = fbm(wx / 3.0 + 7.7, wy / 3.0 + 2.3);
+        if (fleck > 0.74 - (wear - 0.45) * 0.25) base = mix(base, 0x8a7448, 0.7);
+    } else {
+        double f = 0.9 + 0.2 * fbm(wx / 34.0 + 11.3, wy / 34.0 + 4.1);
+        if (lattice(wx * 3 + 5, wy * 3 + 9) > 0.988) f *= 1.18;            /* a pebble */
+        base = mix(0, c, f > 1 ? 1 : f);
+        if (f > 1) base = mix(c, 0xffffff, (f - 1) * 0.5);
+    }
+    double g = 1 + (lattice(wx >> 1, wy >> 1) - 0.5) * 0.07;               /* grain */
+    int r = (int)((base >> 16 & 255) * g), gg = (int)((base >> 8 & 255) * g), bl = (int)((base & 255) * g);
+    r = r > 255 ? 255 : r; gg = gg > 255 ? 255 : gg; bl = bl > 255 ? 255 : bl;
+    return (uint32_t)r << 16 | (uint32_t)gg << 8 | (uint32_t)bl;
 }
 
 /* roads and rivers: the original's dithered EGA colours mapped to solid modern ones */
@@ -60,7 +112,6 @@ static uint32_t line_colour(int type)
 
 /* the art: GAME/modern/feature_NN.pam (tools/modern_pack.py), each the original FEATURE
    picture's box at 2x, RGBA. Loaded on first use; a missing file draws nothing. */
-typedef struct { uint32_t *px; int w, h; } img;
 static img feature[45];
 static img unit[29];
 static img sand;                                        /* modern/tex_sand.pam: fills the sand patches */                                    /* UNIT pictures by class (an army word's high byte) */
@@ -101,6 +152,14 @@ static void load_art(const app *a)
         snprintf(path, sizeof path, "%s/modern/feature_%02d.pam", a->p->game_dir, wanted[k]);
         load_pam(path, &feature[wanted[k]]);
     }
+    snprintf(path, sizeof path, "%s/modern/tex_grass.pam", a->p->game_dir);
+    load_pam(path, &grass);
+    snprintf(path, sizeof path, "%s/modern/tex_earth.pam", a->p->game_dir);
+    load_pam(path, &earth);
+    snprintf(path, sizeof path, "%s/modern/tex_plain.pam", a->p->game_dir);
+    load_pam(path, &plain);
+    snprintf(path, sizeof path, "%s/modern/tex_top.pam", a->p->game_dir);
+    load_pam(path, &top);
     snprintf(path, sizeof path, "%s/modern/tex_sand.pam", a->p->game_dir);
     load_pam(path, &sand);
     for (int n = 1; n < 29; n++) {
@@ -118,26 +177,58 @@ static void sprite(const app *a, uint32_t *out, int n, int x, int y, uint32_t ha
 {
     int x0, y0, x1, y1;
     if (!soa_pics_bounds(a->pics, SOA_PIC_FEATURE, n, 0, &x0, &y0, &x1, &y1)) return;
-    const img *im = &feature[n];
-    int X = (x + x0) * 2, Y = (y + y0) * 2 + (n <= 20 && !plate_below(n) ? 24 : 0);
+    const img *src = &feature[n];
+    /* the original picture's own size at 2x (a city's less its plate), the art shrunk to fit it,
+       bottom-centred: the original's composition */
+    int city = n <= 20, bw = (x1 - x0) * 2, bh = (y1 - y0) * 2 - (city ? 24 : 0);
+    int X0 = (x + x0) * 2, Y0 = (y + y0) * 2 + (city && !plate_below(n) ? 24 : 0);
+    if (bw < 1 || bh < 1) return;
+    int ax0 = src->w, ay0 = src->h, ax1 = -1, ay1 = -1;  /* the art's visible part, without its empty margins */
+    for (int j = 0; j < src->h; j++)
+        for (int i = 0; i < src->w; i++)
+            if (src->px[j * src->w + i] >> 24 >= 128) { if (i < ax0) ax0 = i; if (i > ax1) ax1 = i; if (j < ay0) ay0 = j; if (j > ay1) ay1 = j; }
+    if (ax1 < 0) return;
+    int aw = ax1 - ax0 + 1, ah = ay1 - ay0 + 1;
+    double k = bw / (double)aw < bh / (double)ah ? bw / (double)aw : bh / (double)ah;
+    int w = (int)(aw * k + 0.5), h = (int)(ah * k + 0.5);
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    static uint32_t sc[256 * 256];
+    if (w > 256 || h > 256) return;
+    for (int j = 0; j < h; j++)                          /* area average of the opaque source pixels */
+        for (int i = 0; i < w; i++) {
+            int sx0 = ax0 + i * aw / w, sx1 = ax0 + (i + 1) * aw / w, sy0 = ay0 + j * ah / h, sy1 = ay0 + (j + 1) * ah / h;
+            if (sx1 <= sx0) sx1 = sx0 + 1;
+            if (sy1 <= sy0) sy1 = sy0 + 1;
+            unsigned r = 0, g = 0, b = 0, on = 0, all = 0;
+            for (int v = sy0; v < sy1; v++)
+                for (int u = sx0; u < sx1; u++) {
+                    uint32_t p = src->px[v * src->w + u];
+                    all++;
+                    if ((p >> 24) < 128) continue;
+                    r += p >> 16 & 255; g += p >> 8 & 255; b += p & 255; on++;
+                }
+            sc[j * w + i] = on * 2 >= all ? 0xff000000u | (r / on) << 16 | (g / on) << 8 | (b / on) : 0;
+        }
+    int X = X0 + (bw - w) / 2, Y = Y0 + bh - h;
     if (halo)
-        for (int j = -3; j < im->h + 3; j++)
-            for (int i = -3; i < im->w + 3; i++) {
+        for (int j = -3; j < h + 3; j++)
+            for (int i = -3; i < w + 3; i++) {
                 int px = X + i, py = Y + j, near = 0;
                 if (px < 0 || py < 0 || px >= MODERN_W || py >= MODERN_H) continue;
-                if (i >= 0 && j >= 0 && i < im->w && j < im->h && im->px[j * im->w + i] >> 24 >= 128) continue;
+                if (i >= 0 && j >= 0 && i < w && j < h && sc[j * w + i]) continue;
                 for (int dj = -3; dj <= 3 && !near; dj++)
                     for (int di = -3; di <= 3; di++) {
                         int u = i + di, v = j + dj;
-                        if (di * di + dj * dj <= 10 && u >= 0 && v >= 0 && u < im->w && v < im->h && im->px[v * im->w + u] >> 24 >= 128) { near = 1; break; }
+                        if (di * di + dj * dj <= 10 && u >= 0 && v >= 0 && u < w && v < h && sc[v * w + u]) { near = 1; break; }
                     }
                 if (near) out[py * MODERN_W + px] = halo;
             }
-    for (int j = 0; j < im->h; j++)
-        for (int i = 0; i < im->w; i++) {
-            uint32_t v = im->px[j * im->w + i];
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            uint32_t v = sc[j * w + i];
             int px = X + i, py = Y + j;
-            if (v >> 24 < 128 || px < 0 || py < 0 || px >= MODERN_W || py >= MODERN_H) continue;
+            if (!v || px < 0 || py < 0 || px >= MODERN_W || py >= MODERN_H) continue;
             out[py * MODERN_W + px] = v & 0xffffff;
         }
 }
@@ -330,9 +421,16 @@ static int kind(const msrc *m, int x, int y)
     if (f == 4) return 6;                                                        /* sand */
     if (t == 1) return 3;                                                        /* plain */
     if (t == 5) return 4;                                                        /* mountain top */
+    if (t == 2) return 7;                                                        /* rough */
+    if (t == 3) return 8;                                                        /* hill */
+    if (t == 4) return 9;                                                        /* mountain */
     return 1;
 }
-static uint32_t kind_colour(int k) { return k == 0 ? WATER : k == 2 ? FOREST : k == 3 ? PLAIN : k == 4 ? TOP : k == 5 ? MUD : k == 6 ? SAND : LAND; }
+static uint32_t kind_colour(int k)
+{
+    return k == 0 ? WATER : k == 2 ? FOREST : k == 3 ? PLAIN : k == 4 ? TOP : k == 5 ? MUD : k == 6 ? SAND :
+           k == 7 ? ROUGH : k == 8 ? HILL : k == 9 ? MOUNT : LAND;
+}
 
 /* the cell under map pixel wx, wy (odd columns sit half a cell higher) */
 static void cell_at(int wx, int wy, int *x, int *y)
@@ -375,9 +473,9 @@ static void clouds(uint32_t *out, int sx, int sy, int anim)
         }
     for (int y = 0; y < MODERN_H; y++)
         for (int x = 0; x < MODERN_W; x++) {
-            double fx = x / 4.0, fy = y / 4.0;
-            int i0 = (int)fx, j0 = (int)fy;
-            double u = fx - i0, v = fy - j0;
+            double qx = x / 4.0, qy = y / 4.0;
+            int i0 = (int)qx, j0 = (int)qy;
+            double u = qx - i0, v = qy - j0;
             #define BL(a) ((a)[j0 * QW + i0] * (1 - u) * (1 - v) + (a)[j0 * QW + i0 + 1] * u * (1 - v) + \
                            (a)[(j0 + 1) * QW + i0] * (1 - u) * v + (a)[(j0 + 1) * QW + i0 + 1] * u * v)
             double c = BL(cd), sh = BL(sd);
@@ -507,15 +605,16 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
     const soa_state *s = m->s;
     load_art(a);
     fx = fx_presets[a->fx_full ? 1 : 0];                 /* the game menu's Effects: Light / Full */
-    static unsigned char wm[MODERN_W * MODERN_H], grid[MODERN_W * MODERN_H], fogm[MODERN_W * MODERN_H];   /* water (1) / land (2); cell edges */
+    static unsigned char wm[MODERN_W * MODERN_H], grid[MODERN_W * MODERN_H], fogm[MODERN_W * MODERN_H], topm[MODERN_W * MODERN_H];   /* water (1) / land (2); cell edges */
     static short dist[MODERN_W * MODERN_H];
     static uint32_t cache[MODERN_W * MODERN_H];          /* the ground with the still sea, kept for water ticks */
-    static float phase[MODERN_W * MODERN_H];
+    static float phase[MODERN_W * MODERN_H], falpha[MODERN_W * MODERN_H];   /* ripple phase; fog over explored ground */
     static int csx, csy, cached, cworld;
     if (!a->anim_tick || !cached || sx != csx || sy != csy || cworld != (s != NULL)) {   /* a full redraw; a tick only moves the water */
     memset(wm, 0, sizeof wm);
     memset(grid, 0, sizeof grid);
     memset(fogm, 0, sizeof fogm);
+    memset(topm, 0, sizeof topm);
     for (int i = 0; i < MODERN_W * MODERN_H; i++) out[i] = 0;      /* off the map: black, as the classic */
     for (int x = sx; x <= sx + 9 && x < m->w; x++)
         for (int y = sy; y <= sy + 5 && y < m->h; y++) {
@@ -529,6 +628,7 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
                     if (X < 0 || Y < 0 || X >= MODERN_W || Y >= MODERN_H) continue;
                     int wx = x * 64 + i, wy = y * 64 - (x & 1) * 32 + j;          /* map pixel */
                     uint32_t cc = c;
+                    int fogged = !h.explored;
                     if (h.explored) {          /* crinkly edges: water, land and forest grass decided at a wobbled point */
                         int k = kind(m, x, y), nx, ny;
                         double dx = (fbm(wx / 22.0, wy / 22.0) - 0.47) * 40, dy = (fbm(wx / 22.0 + 7.1, wy / 22.0 + 3.3) - 0.47) * 40;
@@ -536,13 +636,48 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
                         int k2 = kind(m, nx, ny);
                         if (k2 >= 0 && k2 != k) cc = kind_colour(k2);
                     }
-                    uint32_t v = !h.explored ? fog_at(wx, wy, 0) : cc == LAND || cc == FOREST || cc == PLAIN || cc == TOP || cc == MUD || cc == SAND ? textured(cc, wx, wy) : cc;
+                    uint32_t v = fogged ? fog_at(wx, wy, 0) : cc == WATER ? cc : textured(cc, wx, wy);
                     out[Y * MODERN_W + X] = i == 0 || j == 0 ? darker(v) : v;   /* each cell's left and top edge: */
-                    if (h.explored) wm[Y * MODERN_W + X] = cc == WATER ? 1 : 2;   /* with its neighbours', an outline */
+                    if (!fogged) wm[Y * MODERN_W + X] = cc == WATER ? 1 : 2;     /* with its neighbours', an outline */
                     grid[Y * MODERN_W + X] = i == 0 || j == 0;
-                    fogm[Y * MODERN_W + X] = !h.explored;
+                    topm[Y * MODERN_W + X] = !fogged && cc == TOP;
+                    fogm[Y * MODERN_W + X] = (unsigned char)fogged;
                 }
         }
+    /* mountain tops: icy spikes reaching out from their edge into the ground around them.
+       Distance from the ice, then thin pointed tongues where a ridged noise crests. */
+    {
+        int any = 0;
+        for (int i = 0; i < MODERN_W * MODERN_H && !any; i++) any = topm[i];
+        if (any) {
+            for (int i = 0; i < MODERN_W * MODERN_H; i++) dist[i] = topm[i] ? 0 : 999;
+            for (int y = 0; y < MODERN_H; y++)
+                for (int x = 0; x < MODERN_W; x++) {
+                    short *d = &dist[y * MODERN_W + x];
+                    if (x > 0 && d[-1] + 2 < *d) *d = d[-1] + 2;
+                    if (y > 0 && d[-MODERN_W] + 2 < *d) *d = d[-MODERN_W] + 2;
+                    if (x > 0 && y > 0 && d[-MODERN_W - 1] + 3 < *d) *d = d[-MODERN_W - 1] + 3;
+                    if (x < MODERN_W - 1 && y > 0 && d[-MODERN_W + 1] + 3 < *d) *d = d[-MODERN_W + 1] + 3;
+                }
+            for (int y = MODERN_H - 1; y >= 0; y--)
+                for (int x = MODERN_W - 1; x >= 0; x--) {
+                    short *d = &dist[y * MODERN_W + x];
+                    if (x < MODERN_W - 1 && d[1] + 2 < *d) *d = d[1] + 2;
+                    if (y < MODERN_H - 1 && d[MODERN_W] + 2 < *d) *d = d[MODERN_W] + 2;
+                    if (x < MODERN_W - 1 && y < MODERN_H - 1 && d[MODERN_W + 1] + 3 < *d) *d = d[MODERN_W + 1] + 3;
+                    if (x > 0 && y < MODERN_H - 1 && d[MODERN_W - 1] + 3 < *d) *d = d[MODERN_W - 1] + 3;
+                }
+            for (int Y = 0; Y < MODERN_H; Y++)
+                for (int X = 0; X < MODERN_W; X++) {
+                    int i = Y * MODERN_W + X;
+                    if (topm[i] || fogm[i] || wm[i] == 1 || dist[i] >= 80) continue;
+                    int wx = X + sx * 64, wy = Y + sy * 64;
+                    double r = 1 - fabs(2 * fbm(wx / 11.0 + 3.3, wy / 11.0 + 7.7) - 1);   /* ridged: thin crests */
+                    double reach = pow(r, 5) * 38;                                       /* sharp, up to ~38 px */
+                    if (dist[i] / 2.0 < reach) { uint32_t v = textured(TOP, wx, wy); out[i] = grid[i] ? darker(v) : v; }
+                }
+        }
+    }
     /* the water: distance to the nearest land (two-pass chamfer, in pixels), then a modern
        blue from shallow by the shore to deep, a light foam line on the coast; ripples per frame */
     for (int i = 0; i < MODERN_W * MODERN_H; i++) dist[i] = wm[i] == 2 ? 0 : 999;
@@ -577,34 +712,39 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
             phase[i] = (float)(wy * 0.35 + wx * 0.08 + fbm(wx / 40.0, wy / 40.0) * 9.0);
         }
     memcpy(cache, out, sizeof cache);
+    /* the fog's soft edge: distance (in pixels) to the nearest fog, then a cloud-like falloff
+       over about 30 px, puffed out by noise; never over the fog cells themselves */
+    for (int i = 0; i < MODERN_W * MODERN_H; i++) dist[i] = fogm[i] ? 0 : 999;
+    for (int y = 0; y < MODERN_H; y++)
+        for (int x = 0; x < MODERN_W; x++) {
+            short *d = &dist[y * MODERN_W + x];
+            if (x > 0 && d[-1] + 2 < *d) *d = d[-1] + 2;
+            if (y > 0 && d[-MODERN_W] + 2 < *d) *d = d[-MODERN_W] + 2;
+            if (x > 0 && y > 0 && d[-MODERN_W - 1] + 3 < *d) *d = d[-MODERN_W - 1] + 3;
+            if (x < MODERN_W - 1 && y > 0 && d[-MODERN_W + 1] + 3 < *d) *d = d[-MODERN_W + 1] + 3;
+        }
+    for (int y = MODERN_H - 1; y >= 0; y--)
+        for (int x = MODERN_W - 1; x >= 0; x--) {
+            short *d = &dist[y * MODERN_W + x];
+            if (x < MODERN_W - 1 && d[1] + 2 < *d) *d = d[1] + 2;
+            if (y < MODERN_H - 1 && d[MODERN_W] + 2 < *d) *d = d[MODERN_W] + 2;
+            if (x < MODERN_W - 1 && y < MODERN_H - 1 && d[MODERN_W + 1] + 3 < *d) *d = d[MODERN_W + 1] + 3;
+            if (x > 0 && y < MODERN_H - 1 && d[MODERN_W - 1] + 3 < *d) *d = d[MODERN_W - 1] + 3;
+        }
+    for (int Y = 0; Y < MODERN_H; Y++)
+        for (int X = 0; X < MODERN_W; X++) {
+            int i = Y * MODERN_W + X;
+            falpha[i] = 0;
+            if (fogm[i] || dist[i] >= 90) continue;
+            double d = dist[i] / 2.0, puff = fbm((X + sx * 64) / 26.0 + 3.1, (Y + sy * 64) / 26.0 + 8.7);
+            double t = 1 - d / (18 + 26 * puff);         /* puffier where the noise is high */
+            if (t <= 0) continue;
+            falpha[i] = (float)(t * t * (3 - 2 * t) * 0.95);
+        }
     csx = sx; csy = sy; cached = 1; cworld = s != NULL;
     }
     /* each frame: the cached ground, the ripples moved on by the clock (a->anim, tenths of a second) */
     memcpy(out, cache, sizeof cache);
-    {   /* the fog swirls: worked out at quarter size each frame, smoothed up, on the fog's pixels */
-        enum { QW = MODERN_W / 4 + 2, QH = MODERN_H / 4 + 2 };
-        static uint32_t q[QW * QH];
-        int any = 0;
-        for (int i = 0; i < MODERN_W * MODERN_H && !any; i++) any = fogm[i];
-        if (any) {
-            double t = a->anim * 0.1;
-            for (int j = 0; j < QH; j++)
-                for (int i = 0; i < QW; i++) q[j * QW + i] = fog_at(sx * 64 + i * 4, sy * 64 + j * 4, t) & 255;
-            for (int Y = 0; Y < MODERN_H; Y++)
-                for (int X = 0; X < MODERN_W; X++) {
-                    int k = Y * MODERN_W + X;
-                    if (!fogm[k]) continue;
-                    int i0 = X / 4, j0 = Y / 4;
-                    double u = (X % 4) / 4.0, v = (Y % 4) / 4.0;
-                    double b = q[j0 * QW + i0] * (1 - u) * (1 - v) + q[j0 * QW + i0 + 1] * u * (1 - v) +
-                               q[(j0 + 1) * QW + i0] * (1 - u) * v + q[(j0 + 1) * QW + i0 + 1] * u * v;   /* blue */
-                    int g = (int)b - 8;
-                    uint32_t c = (uint32_t)g << 16 | (uint32_t)g << 8 | (uint32_t)b;
-                    cache[k] = c;                    /* (not needed again, but keeps cache and screen alike) */
-                    out[k] = grid[k] ? darker(c) : c;
-                }
-        }
-    }
     for (int i = 0; i < MODERN_W * MODERN_H; i++) {
         if (wm[i] != 1) continue;
         uint32_t c = cache[i];
@@ -613,6 +753,35 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
             c = (uint32_t)(r > 255 ? 255 : r) << 16 | (uint32_t)(g > 255 ? 255 : g) << 8 | (uint32_t)(b > 255 ? 255 : b);
         }
         out[i] = grid[i] ? darker(c) : c;
+    }
+    {   /* the fog swirls: worked out at quarter size each frame, smoothed up, on the fog's pixels */
+        enum { QW = MODERN_W / 4 + 2, QH = MODERN_H / 4 + 2 };
+        static uint32_t q[QW * QH];
+        int any = 0;
+        for (int i = 0; i < MODERN_W * MODERN_H && !any; i++) any = fogm[i] || falpha[i] > 0;
+        if (any) {
+            double t = a->anim * 0.1;
+            for (int j = 0; j < QH; j++)
+                for (int i = 0; i < QW; i++) q[j * QW + i] = fog_at(sx * 64 + i * 4, sy * 64 + j * 4, t) & 255;
+            for (int Y = 0; Y < MODERN_H; Y++)
+                for (int X = 0; X < MODERN_W; X++) {
+                    int k = Y * MODERN_W + X;
+                    if (!fogm[k] && falpha[k] <= 0) continue;
+                    int i0 = X / 4, j0 = Y / 4;
+                    double u = (X % 4) / 4.0, v = (Y % 4) / 4.0;
+                    double b = q[j0 * QW + i0] * (1 - u) * (1 - v) + q[j0 * QW + i0 + 1] * u * (1 - v) +
+                               q[(j0 + 1) * QW + i0] * (1 - u) * v + q[(j0 + 1) * QW + i0 + 1] * u * v;   /* blue */
+                    int g = (int)b - 8;
+                    uint32_t c = (uint32_t)g << 16 | (uint32_t)g << 8 | (uint32_t)b;
+                    if (fogm[k]) { out[k] = c; continue; }   /* no cell outlines in the fog: it's a cloud */
+                    uint32_t o = out[k];                 /* the soft edge: fog drifting over the ground */
+                    double al = falpha[k];
+                    int R = (int)((o >> 16 & 255) * (1 - al) + (c >> 16 & 255) * al);
+                    int G = (int)((o >> 8 & 255) * (1 - al) + (c >> 8 & 255) * al);
+                    int B = (int)((o & 255) * (1 - al) + (c & 255) * al);
+                    out[k] = (uint32_t)R << 16 | (uint32_t)G << 8 | (uint32_t)B;
+                }
+        }
     }
     static uint32_t ln[320 * 176];                       /* roads and rivers, the original's, at 2x */
     soa_canvas lc = { ln, 320, 176 };
@@ -698,6 +867,24 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
                 } else sprite(a, out, p, ox + list[k].x, oy + list[k].y, 0);
             }
         }
+    {   /* snow over the mountain tops: flakes drifting down, drawn only where they're over the ice */
+        double t = a->anim * 0.1;
+        for (int k = 0; k < 1200; k++) {
+            double x0 = lattice(k, 11) * MODERN_W, y0 = lattice(k, 12) * MODERN_H;
+            double x = fmod(x0 + 6 * sin(t * 0.8 + k) + t * 4, MODERN_W), y = fmod(y0 + t * (10 + lattice(k, 13) * 10), MODERN_H);
+            if (x < 0) x += MODERN_W;
+            int X = (int)x, Y = (int)y;
+            if (X < 1 || Y < 1 || X >= MODERN_W - 1 || Y >= MODERN_H - 1) continue;
+            int near = 0;                                    /* over the ice, or right at its edge */
+            for (int dy = -6; dy <= 6 && !near; dy += 3)
+                for (int dx = -6; dx <= 6; dx += 3) if (topm[(Y + dy) * MODERN_W + X + dx]) { near = 1; break; }
+            if (!near) continue;
+            double tw = 0.7 + 0.3 * sin(t * 2 + k);
+            int big = lattice(k, 14) > 0.4;
+            for (int dy = 0; dy <= big; dy++)
+                for (int dx = 0; dx <= big; dx++) out[(Y + dy) * MODERN_W + X + dx] = add_rgb(out[(Y + dy) * MODERN_W + X + dx], 255, 255, 255, 0.85 * tw);
+        }
+    }
     if (fx->clouds) clouds(out, sx, sy, a->anim);        /* drifting clouds and their shadows */
     atmosphere(out, a->anim);                            /* light shafts, haze, motes (as the preset says) */
     if (fx->tilt_shift || fx->bloom > 0 || fx->vignette > 0) post(out);   /* tilt-shift, bloom, vignette */
