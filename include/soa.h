@@ -439,15 +439,21 @@ const char *soa_hex_kind_name(soa_hex_kind k);
    original screen, column x sits at 32 * x, row y at 32 * y, odd columns 16 higher. */
 typedef struct soa_world_pic { int pic, x, y; } soa_world_pic;
 int soa_world_hex_pictures(const soa_state *s, int x, int y, soa_world_pic *out, int max);
+/* the FEATURE pictures one cell value puts in its 32 x 32 cell (layer 0 ground, 1.. above), x/y within the cell */
+int soa_cell_pictures(int layer, int cell, soa_world_pic *out, int max);
 /* The original's map window (HEXWINDOW): 10 x 6 cells from scroll_x, scroll_y into a
    320 x 176 canvas, ground fills, roads, rivers, walls and pictures, EGA colours. */
 void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int scroll_x, int scroll_y);
 /* the same window's line drawings only (original shapes): trails, paths, roads and rivers
    with each pixel's low byte its layer type (11-13, 21-23); mud, sand, forts and walls in
    the original's colours; alpha 0 elsewhere */
-void soa_render_world_lines(const soa_state *s, soa_canvas *c, int scroll_x, int scroll_y, int no_mud);
+void soa_render_world_lines(const soa_state *s, soa_canvas *c, int scroll_x, int scroll_y, int no_mud);   /* no_mud: leave out mud and sand */
 /* a mud cell's (layer type 3) spots: top-left x, y within the 32 x 32 cell, each 8 x 3 */
 int  soa_mud_spots(int cell, int out[][2], int max);
+/* a sand cell's (layer type 4) spots: top-left x, y within the 32 x 32 cell, each 10 x 6 */
+int  soa_sand_spots(int cell, int out[][2], int max);
+/* a battle map's line drawings, as soa_render_world_lines (cells as map[layer][y][x]) */
+void soa_render_cells_lines(const int *map, int w, int h, int layers, soa_canvas *c, int scroll_x, int scroll_y, int no_mud);
 /* the same for any map held as map[layer][h][w] (a battle: 3 layers, 24 x 24) */
 void soa_render_cells(const int *map, int w, int h, int layers, const soa_pics *p, soa_canvas *c,
                       int scroll_x, int scroll_y);

@@ -804,7 +804,7 @@ static void walk(app *a)
 }
 
 /* the world map's wait: on the modern map, a tick every 0.1 s moves the water (FE_NONE) */
-static int map_wait(app *a)
+int fe_map_wait(app *a)
 {
     a->anim_tick = 0;
     if (!a->modern || !a->p->wait_timeout) return fe_wait(a);
@@ -828,7 +828,7 @@ static void move_mode(app *a, int ai)
         else a->pathn = 0;
         draw_world(a);
         fe_present(a);
-        int k = map_wait(a);
+        int k = fe_map_wait(a);
         if (k == FE_NONE) continue;                      /* a water tick: redraw */
         a->status[0] = 0;
         if (k == FE_UP && a->cy > 0) cursor_to(a, a->cx, a->cy - 1);
@@ -937,14 +937,15 @@ static void information_menu(app *a)
 static int game_menu(app *a)
 {
     soa_state *s = a->s;
-    enum { G_END, G_ARMIES, G_CITIES, G_SAVE, G_QUIT, G_INFO, G_MAP, G_SOUND, G_BACK };
-    const char *opt[9];
-    int act[9], no = 0;
+    enum { G_END, G_ARMIES, G_CITIES, G_SAVE, G_QUIT, G_INFO, G_MAP, G_FX, G_SOUND, G_BACK };
+    const char *opt[12];
+    int act[12], no = 0;
     opt[no] = "End Month"; act[no++] = G_END;
     opt[no] = "Your Armies"; act[no++] = G_ARMIES;
     opt[no] = "Cities"; act[no++] = G_CITIES;
     opt[no] = "Information"; act[no++] = G_INFO;
     opt[no] = a->modern ? "Classic Map" : "Modern Map"; act[no++] = G_MAP;
+    if (a->modern) { opt[no] = a->fx_full ? "Effects: Full" : "Effects: Light"; act[no++] = G_FX; }
     if (a->p->audio) { opt[no] = a->sound ? "Sound Off" : "Sound On"; act[no++] = G_SOUND; }
     opt[no] = "Save Game"; act[no++] = G_SAVE;
     opt[no] = "Quit to Title"; act[no++] = G_QUIT;
@@ -953,6 +954,7 @@ static int game_menu(app *a)
     int k = sel < 0 ? G_BACK : act[sel];
     if (k == G_INFO) { information_menu(a); return 0; }
     if (k == G_MAP) { a->modern = !a->modern; a->win.init = 0; return 0; }
+    if (k == G_FX) { a->fx_full = !a->fx_full; return 0; }
     if (k == G_SOUND) { a->sound = !a->sound; fe_chirp(a); return 0; }
     if (k == 0) { { fe_errbeep(a); if (fe_confirm(a, "END MONTH", "End the month?")) end_month(a); } }
     else if (k == 1) {
@@ -998,7 +1000,7 @@ static void play(app *a)
     while (!a->quit) {
         draw_world(a);
         fe_present(a);
-        int k = map_wait(a);
+        int k = fe_map_wait(a);
         if (k == FE_NONE) continue;                      /* a water tick: redraw */
         a->status[0] = 0;
         if (k == FE_UP && a->cy > 0) cursor_to(a, a->cx, a->cy - 1);

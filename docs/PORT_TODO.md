@@ -32,11 +32,12 @@ this file lists what is still open.
 
 ## Modern Map (restarted 2026-12-21)
 - [x] (2026-12-21) Cities on the modern map: art, original name plate, blue/red outline
-- [ ] Sand, forts, walls: still the original's colours
+- [ ] Forts, walls: still the original's colours (sand done 2026-12-22)
+- [ ] Some early unit picks (01, 04, 07) keep a thin pink line at the feet
 - [ ] Shore pieces (33-44) not drawn; crinkly shores stand in
-- [ ] Unit figures: no picks yet (take A of each class is packed)
+- [x] (2026-12-22) Unit figures: all 28 classes picked
 - [ ] Terrain value 5 (the classic map's red/brown dither) drawn plain brown
-- [ ] Modern battles: none
+- [x] (2026-12-22) Modern battles: map look, unit figures, side colours and outlines
 
 ## Front end, modern mode (2026-12-19)
 - [x] (dropped 2026-12-21, modern mode removed) Check on the TV: the move tint (yellow in moves, orange by force march) and enemy

@@ -131,7 +131,7 @@ static void draw_cell(win *w, const soa_pics *p, const int *cells, int layers, i
                 if (lt == 3 && !w->no_mud)
                     for (int g = 0; g <= a && g < 4; g++)
                         for (int i = 0; i < 3; i++) rect(w, cx + spots3[g][i][0], cy + spots3[g][i][1], cx + spots3[g][i][0] + 7, cy + spots3[g][i][1] + 2, 10, 0x66);
-                else if (lt == 4)
+                else if (lt == 4 && !w->no_mud)
                     for (int g = 0; g <= a && g < 4; g++)
                         for (int i = 0; i < 3; i++)
                             if (spots4[g][i][0] != 99) rect(w, cx + spots4[g][i][0], cy + spots4[g][i][1], cx + spots4[g][i][0] + 9, cy + spots4[g][i][1] + 5, 5, 0x66);
@@ -210,6 +210,16 @@ void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int 
         }
 }
 
+/* a sand cell's spots (24A7h): grade a's patches, each 10 x 6 at x, y from the cell's top-left */
+int soa_sand_spots(int cell, int out[][2], int max)
+{
+    int a = cell & 15, n = 0;
+    for (int g = 0; g <= a && g < 4; g++)
+        for (int i = 0; i < 3 && n < max; i++)
+            if (spots4[g][i][0] != 99) { out[n][0] = 16 + spots4[g][i][0]; out[n][1] = 16 + spots4[g][i][1]; n++; }
+    return n;
+}
+
 /* a mud cell's spots (235Ah): grade a's patches, each 8 x 3 at x, y from the cell's top-left */
 int soa_mud_spots(int cell, int out[][2], int max)
 {
@@ -237,6 +247,20 @@ void soa_render_world_lines(const soa_state *s, soa_canvas *c, int scroll_x, int
 }
 
 /* HEXWAR draws its battle map with the same routines, three layers, no cities */
+void soa_render_cells_lines(const int *map, int w, int h, int layers, soa_canvas *c, int scroll_x, int scroll_y, int no_mud)
+{
+    if (!map || !c) return;
+    win wn = { c, 175, 1, 0, no_mud };
+    for (int i = 0; i < c->w * c->h; i++) c->px[i] = 0;
+    for (int x = scroll_x; x <= scroll_x + 9; x++)
+        for (int y = scroll_y; y <= scroll_y + 5; y++) {
+            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            int cells[4];
+            for (int l = 0; l <= layers && l < 4; l++) cells[l] = map[(l * h + y) * w + x];
+            draw_cell(&wn, NULL, cells, layers, 1, -1, 0, (x - scroll_x) * 32, (y - scroll_y) * 32 - (x & 1) * 16);
+        }
+}
+
 void soa_render_cells(const int *map, int w, int h, int layers, const soa_pics *p, soa_canvas *c,
                       int scroll_x, int scroll_y)
 {

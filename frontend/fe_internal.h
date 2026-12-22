@@ -52,6 +52,7 @@ typedef struct app {
     int sound;                          /* SoundOn (2A08h): the command line's V turns it off */
     int modern;                         /* the modern map instead of the classic one */
     int anim, anim_tick;                /* the modern map's water clock (tenths of a second); a tick redraw */
+    int fx_full;                        /* the modern map's effects: 0 light (default), 1 full */
     struct { int file, n, x, y, scheme; } scene[24];
     int nscene;
     /* move mode */
@@ -93,7 +94,10 @@ void fe_play(app *a, const char *mml);
 #define MODERN_W 640
 #define MODERN_H 352
 void fe_modern_render(app *a, uint32_t *out, int scroll_x, int scroll_y);
+void fe_modern_render_battle(app *a, uint32_t *out, const int *cells, int w, int h, int scroll_x, int scroll_y);
+int  fe_map_wait(app *a);                /* fe_wait, but on the modern map a 0.1 s tick returns FE_NONE */
 int  fe_modern_unit(app *a, int word, int cell_x, int cell_y, int cell);   /* 0: no figure, draw the original */
+int  fe_modern_unit_side(app *a, int word, int side, int box_x, int box_y, int box_w, int box_h, uint32_t halo);   /* side colours; halo: outline, 0 none */
 
 
 /* units_ui.c: the army screen and unit menu (ARAGON 2F82h) */

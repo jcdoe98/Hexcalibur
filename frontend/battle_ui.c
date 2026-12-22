@@ -160,6 +160,8 @@ static void draw_units(bui *bu, int x, int y)
         /* DRAWUNIT (WINDOW 2AE6h): up to 8 of the stack, drawn last to first, unit k of m at
            x + CINT(7 * (1 - k / (m + 1))), y - 16 + 16 * (an unassigned variable, so 0) - 1 */
         int m = n < 8 ? n : 8;
+        if (bu->a->modern && fe_modern_unit_side(bu->a, u.icon, u.side, ox, oy - 9 * CK, CELL, 24 * CK,
+                                                 is_ally(u.side, 3) ? 0x2a6cff : 0xff2a2a)) m = 0;   /* one modern figure: blue friend, red foe */
         for (int k = m; k >= 1; k--) {
             soa_bunit_info v;
             soa_battle_unit(bu->b, ids[k - 1], &v);
@@ -216,8 +218,15 @@ static void draw_battle(app *a)
         int sx, sy;
         classic_scroll(bu, &sx, &sy);
         gfx_clip(g, 0, TOP_H, FE_W, BAR_Y - TOP_H);
-        soa_render_cells(&cells[0][0][0], BM, BM, 3, bu->a->pics, &c, sx, sy);
-        for (int j = 0; j < 176; j++) for (int i = 0; i < 320; i++) gfx_fill(g, i * CK, TOP_H + j * CK, CK, CK, win[j * 320 + i] & 0xffffff);
+        if (a->modern) {                    /* the modern map's look, the same battle map */
+            static uint32_t mw[MODERN_W * MODERN_H];
+            fe_modern_render_battle(a, mw, &cells[0][0][0], BM, BM, sx, sy);
+            for (int j = 0; j < MODERN_H && TOP_H + j < BAR_Y; j++)
+                for (int i = 0; i < MODERN_W; i++) a->fb[(TOP_H + j) * FE_W + i] = mw[j * MODERN_W + i];
+        } else {
+            soa_render_cells(&cells[0][0][0], BM, BM, 3, bu->a->pics, &c, sx, sy);
+            for (int j = 0; j < 176; j++) for (int i = 0; i < 320; i++) gfx_fill(g, i * CK, TOP_H + j * CK, CK, CK, win[j * 320 + i] & 0xffffff);
+        }
         for (int y = sy; y < sy + 6 && y < BM; y++) for (int x = sx; x < sx + 10 && x < BM; x++) draw_units(bu, x, y);
         if ((bu->mode == M_MOVE || bu->mode == M_FORCE) && bu->pathn > 1)
             for (int i = 1; i < bu->pathn; i++) {
@@ -356,7 +365,8 @@ static int target_mode(bui *bu, int mode)
     for (;;) {
         if (mode == M_MOVE || mode == M_FORCE) plan_route(bu, mode == M_FORCE);
         refresh(bu);
-        int k = fe_wait(bu->a);
+        int k = fe_map_wait(bu->a);
+        if (k == FE_NONE) continue;                  /* a tick: the water, clouds and fog move */
         bu->a->status[0] = 0;
         if (k == FE_BACK || bu->a->quit) { bu->mode = M_BROWSE; bu->pathn = 0; return 0; }
         if (k == FE_OK) { bu->mode = M_BROWSE; return 1; }
@@ -606,7 +616,8 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
 
     while (my_turn && !a->quit) {
         refresh(bu);
-        int key = fe_wait(a);
+        int key = fe_map_wait(a);
+        if (key == FE_NONE) continue;                /* a tick: the water, clouds and fog move */
         a->status[0] = 0;
         int end = 0;
         if (key == FE_OK) {

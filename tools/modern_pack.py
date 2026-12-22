@@ -5,7 +5,8 @@ The modern map's art: PNGs in, the game's PAM files out.
     python3 tools/modern_pack.py PICKS_DIR GAME_DIR/modern
 
 PICKS_DIR holds feature_NN.png (RGBA, the original FEATURE picture's box at 2x) and
-unit_NN.png (a UNIT picture's replacement by class, e.g. 11-15 the rulers).
+unit_NN.png (a UNIT picture's replacement by class, e.g. 11-15 the rulers) and
+tex_sand.png (a tiling texture that fills the sand patches).
 Needs Pillow. The art is made from your own copy of the game: keep it with your game
 files, not in this repository.
 """
@@ -20,7 +21,7 @@ os.makedirs(out, exist_ok=True)
 n = 0
 for name in sorted(os.listdir(src)):
     stem, ext = os.path.splitext(name)
-    if ext.lower() != '.png' or not stem.startswith(('feature_', 'unit_')):
+    if ext.lower() != '.png' or not stem.startswith(('feature_', 'unit_', 'tex_')):
         continue
     im = Image.open(os.path.join(src, name)).convert('RGBA')
     with open(os.path.join(out, stem + '.pam'), 'wb') as f:

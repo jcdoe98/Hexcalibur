@@ -80,7 +80,6 @@ void soa_character_kit(soa_state *s, const soa_data *d, int type);
 /* state.c */
 void soa_short_name(const soa_state *s, char out[9]);   /* ShortName$ 2A20h */
 /* world.c: the FEATURE pictures of one cell (layer 0 = ground) */
-int  soa_cell_pictures(int layer, int cell, soa_world_pic *out, int max);
 
 /* util */
 void soa_debugf(const soa_io *io, const char *fmt, ...);

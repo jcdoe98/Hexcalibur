@@ -92,14 +92,19 @@ The core reads **your own original game files** at runtime and contains no game 
   without them it stops with a message, as for SWORD.EXE
 - Modern mode removed (modern map, modern battles, tools/modern_pack.py); the original's view only
 - Modern Map restarted (game menu: Modern Map / Classic Map; classic is the default)
-  - ground: land brown, forest cells green, water blue, all with thin cell outlines; light dither on land and forest
-  - fog: grey swirls; crinkly edges where water, land and forest grass meet
+  - ground: plains grass green, forest cells green, mountain tops rust red, mud dark brown, sand yellowish brown,
+    rough/hills/mountains brown, thin cell outlines, light dither
+  - fog: grey swirls that turn slowly; crinkly edges between ground types
   - sea: modern blues shaded by depth, foam along the coast, ripples that move (a 0.1 s tick on the world map, Mac and TV)
   - roads and rivers in the original's shapes, solid colours; paths and roads grey, trails tan
-  - mud: small drawn puddles on the original's mud spots; sand, forts, walls in the original's colours
+  - mud: small drawn puddles on the original's mud spots; sand: tex_sand.pam ovals on its spots; forts, walls in the original's colours
   - art from GAME/modern (tools/modern_pack.py): rough, hills, mountains, brush, trees, houses; trees drawn on top
   - the army leader shows its class's modern figure, shrunk to fit its cell
   - cities: your art, the original's name plate, outlined blue if yours, red if opponent or under siege
+  - effects (game menu: Effects: Light / Full): Light = clouds, motes, soft light shafts; Full adds haze,
+    tilt-shift, bloom, vignette
+  - battles in Modern mode: the same look on the battle map; one modern figure per stack in its side's colour
+    (the original's red / green / magenta / cyan), outlined blue for friends, red for foes
 - Linux: docs/LINUX.md (untested)
 - decomp/ moved to a separate private repo (jcdoe98/Hexcalibur-decomp), removed from this
   repo's history; decomp/... paths in docs and comments refer to it
