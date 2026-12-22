@@ -24,6 +24,14 @@ this file lists what is still open.
 
 ## World (ARAGON)
 
+## Modern Map (restarted 2026-12-21)
+- [ ] Cities on the modern map (art picked, not drawn yet)
+- [ ] Sand, forts, walls: still the original's colours
+- [ ] Shore pieces (33-44) not drawn; crinkly shores stand in
+- [ ] Unit figures: no picks yet (take A of each class is packed)
+- [ ] Terrain value 5 (the classic map's red/brown dither) drawn plain brown
+- [ ] Modern battles: none
+
 ## Front end, modern mode (2026-12-19)
 - [x] (dropped 2026-12-21, modern mode removed) Check on the TV: the move tint (yellow in moves, orange by force march) and enemy
   figures recoloured to their side. Built, never seen on screen.

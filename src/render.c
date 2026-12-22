@@ -20,12 +20,13 @@ static const unsigned char pattern[12][4] = {
     { 0x00, 0x66, 0x66, 0x00 }, { 0x33, 0xcc, 0x33, 0xcc }, { 0x55, 0x55, 0xaa, 0xaa }
 };
 
-typedef struct { soa_canvas *c; int clip_y1; } win;
+typedef struct { soa_canvas *c; int clip_y1; int lines, tag, no_mud; } win;   /* lines: roads and rivers only, each pixel = its type */
 
 /* a pattern bit set takes colour word's low byte, clear its high byte (0BA1h, EGA) */
 static void plot(win *w, int x, int y, int mode, int colour)
 {
     if (x < 0 || y < 0 || x >= w->c->w || y >= w->c->h || y > w->clip_y1) return;
+    if (w->lines && w->tag) { w->c->px[y * w->c->w + x] = 0xff000000u | (uint32_t)w->tag; return; }   /* the type, no dither */
     int bit = pattern[mode % 12][y & 3] >> (7 - (x & 7)) & 1;
     w->c->px[y * w->c->w + x] = ega[bit ? colour & 15 : colour >> 8 & 15] | 0xff000000u;
 }
@@ -111,8 +112,40 @@ static void draw_cell(win *w, const soa_pics *p, const int *cells, int layers, i
                       int city, int status, int ox, int oy)
 {
     int cx = ox + 16, cy = oy + 16;
-    if (!explored) { rect(w, ox, oy, ox + 31, oy + 31, 4, 0x44); return; }   /* 1868h */
+    if (!explored) { if (!w->lines) rect(w, ox, oy, ox + 31, oy + 31, 4, 0x44); return; }   /* 1868h */
     int c0 = cells[0], t = c0 >> 8 & 255;
+    if (w->lines) {                                     /* the modern map: roads, rivers (tagged), mud, sand, forts, walls (original colours) */
+        for (int l = layers; l >= 1; l--) {
+            int c = cells[l];
+            if (c <= 0) continue;
+            int lt = c >> 8, a = c & 15, b = c >> 4 & 15;
+            w->tag = lt;
+            if (lt == 11) path(w, cx, cy, a, b, 0, 5, 0x4466);          /* trail */
+            else if (lt == 12) path(w, cx, cy, a, b, 1, 6, 0x44);       /* path */
+            else if (lt == 13) path(w, cx, cy, a, b, 1, 6, 0xcc);       /* road */
+            else if (lt == 21) path(w, cx, cy, a, b, 0, 5, 0x1122);
+            else if (lt == 22) path(w, cx, cy, a, b, 1, 3, 0x1122);
+            else if (lt == 23) path(w, cx, cy, a, b, 2, 1, 0x1122);
+            else {                                       /* the rest in the original's own colours (tag 0) */
+                w->tag = 0;
+                if (lt == 3 && !w->no_mud)
+                    for (int g = 0; g <= a && g < 4; g++)
+                        for (int i = 0; i < 3; i++) rect(w, cx + spots3[g][i][0], cy + spots3[g][i][1], cx + spots3[g][i][0] + 7, cy + spots3[g][i][1] + 2, 10, 0x66);
+                else if (lt == 4)
+                    for (int g = 0; g <= a && g < 4; g++)
+                        for (int i = 0; i < 3; i++)
+                            if (spots4[g][i][0] != 99) rect(w, cx + spots4[g][i][0], cy + spots4[g][i][1], cx + spots4[g][i][0] + 9, cy + spots4[g][i][1] + 5, 5, 0x66);
+                else if (lt == 7)
+                    for (int sd = 1; sd <= 6; sd++) side_band(w, cx, cy, sd, a * 2 + 1, 2, 0x4488);
+                else if (lt >= 16 && lt <= 19) {
+                    static const int md[4] = { 8, 2, 9, 5 }, col[4] = { 0x44, 0x44, 0x4400, 4 }, wd[4] = { 3, 3, 5, 5 };
+                    if (a > 0) side_band(w, cx, cy, a, wd[lt - 16], md[lt - 16], col[lt - 16]);
+                    if (b > 0) side_band(w, cx, cy, b, wd[lt - 16], md[lt - 16], col[lt - 16]);
+                }
+            }
+        }
+        return;
+    }
     if (t == 5) rect(w, ox, oy, ox + 31, oy + 31, 3, 0x4466);                /* 1D12h */
     else if (t >= 1) rect(w, ox, oy, ox + 31, oy + 31, 4, 0x66);
     else rect(w, ox, oy, ox + 31, oy + 31, 1, 0x1133);
@@ -163,7 +196,7 @@ static void draw_cell(win *w, const soa_pics *p, const int *cells, int layers, i
 void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int scroll_x, int scroll_y)
 {
     if (!s || !p || !c) return;
-    win w = { c, 175 };                                 /* SETCLIP(0, 175) */
+    win w = { c, 175, 0, 0, 0 };                        /* SETCLIP(0, 175) */
     for (int i = 0; i < c->w * c->h; i++) c->px[i] = 0xff000000u;
     for (int x = scroll_x; x <= scroll_x + 9; x++)
         for (int y = scroll_y; y <= scroll_y + 5; y++) {
@@ -177,12 +210,38 @@ void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int 
         }
 }
 
+/* a mud cell's spots (235Ah): grade a's patches, each 8 x 3 at x, y from the cell's top-left */
+int soa_mud_spots(int cell, int out[][2], int max)
+{
+    int a = cell & 15, n = 0;
+    for (int g = 0; g <= a && g < 4; g++)
+        for (int i = 0; i < 3 && n < max; i++) { out[n][0] = 16 + spots3[g][i][0]; out[n][1] = 16 + spots3[g][i][1]; n++; }
+    return n;
+}
+
+/* the modern map's roads and rivers: the same window, only those, in the original's
+   shapes; each drawn pixel holds its layer type (11-13, 21-23), alpha 0 elsewhere */
+void soa_render_world_lines(const soa_state *s, soa_canvas *c, int scroll_x, int scroll_y, int no_mud)
+{
+    if (!s || !c) return;
+    win w = { c, 175, 1, 0, no_mud };
+    for (int i = 0; i < c->w * c->h; i++) c->px[i] = 0;
+    for (int x = scroll_x; x <= scroll_x + 9; x++)
+        for (int y = scroll_y; y <= scroll_y + 5; y++) {
+            if (x < 0 || y < 0 || x >= SOA_MAP_W || y >= SOA_MAP_H) continue;
+            soa_hex_info h;
+            soa_world_hex(s, x, y, &h);
+            int cells[3] = { s->map[0][y][x], s->map[1][y][x], s->map[2][y][x] };
+            draw_cell(&w, NULL, cells, 2, h.explored, -1, 0, (x - scroll_x) * 32, (y - scroll_y) * 32 - (x & 1) * 16);
+        }
+}
+
 /* HEXWAR draws its battle map with the same routines, three layers, no cities */
 void soa_render_cells(const int *map, int w, int h, int layers, const soa_pics *p, soa_canvas *c,
                       int scroll_x, int scroll_y)
 {
     if (!map || !p || !c) return;
-    win wn = { c, 175 };
+    win wn = { c, 175, 0, 0, 0 };
     for (int i = 0; i < c->w * c->h; i++) c->px[i] = 0xff000000u;
     for (int x = scroll_x; x <= scroll_x + 9; x++)
         for (int y = scroll_y; y <= scroll_y + 5; y++) {

@@ -91,6 +91,13 @@ The core reads **your own original game files** at runtime and contains no game 
 - The game now needs the original picture files too (FEATURE.BIN, UNIT.BIN...);
   without them it stops with a message, as for SWORD.EXE
 - Modern mode removed (modern map, modern battles, tools/modern_pack.py); the original's view only
+- Modern Map restarted (game menu: Modern Map / Classic Map; classic is the default)
+  - ground: land brown, forest cells green, water blue, all with thin cell outlines; light dither on land and forest
+  - fog: grey swirls; shores: crinkly edges where water meets land
+  - roads and rivers in the original's shapes, solid colours; paths and roads grey, trails tan
+  - mud: small drawn puddles on the original's mud spots; sand, forts, walls in the original's colours
+  - art from GAME/modern (tools/modern_pack.py): rough, hills, mountains, brush, trees, houses; trees drawn on top
+  - the army leader shows its class's modern figure, shrunk to fit its cell
 - Linux: docs/LINUX.md (untested)
 - decomp/ moved to a separate private repo (jcdoe98/Hexcalibur-decomp), removed from this
   repo's history; decomp/... paths in docs and comments refer to it

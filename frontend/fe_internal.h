@@ -50,6 +50,7 @@ typedef struct app {
     soa_pics *pics;
     int pic_file;                       /* the file opcode 7 draws from */
     int sound;                          /* SoundOn (2A08h): the command line's V turns it off */
+    int modern;                         /* the modern map instead of the classic one */
     struct { int file, n, x, y, scheme; } scene[24];
     int nscene;
     /* move mode */
@@ -86,6 +87,12 @@ int  fe_draw_pic_colours(app *a, int file, int n, int ca, int cb, int x, int y, 
 void fe_chirp(app *a);
 void fe_errbeep(app *a);
 void fe_play(app *a, const char *mml);
+
+/* modern.c: the modern map, the classic window at 2x */
+#define MODERN_W 640
+#define MODERN_H 352
+void fe_modern_render(app *a, uint32_t *out, int scroll_x, int scroll_y);
+int  fe_modern_unit(app *a, int word, int cell_x, int cell_y, int cell);   /* 0: no figure, draw the original */
 
 
 /* units_ui.c: the army screen and unit menu (ARAGON 2F82h) */

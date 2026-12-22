@@ -13,7 +13,7 @@ W=$ROOT/build-tvos-xcode
 rm -rf "$W"; mkdir -p "$W/obj"
 RES=$(clang -print-resource-dir)
 for f in "$ROOT"/src/*.c "$ROOT"/frontend/fe.c "$ROOT"/frontend/battle_ui.c "$ROOT"/frontend/units_ui.c \
-         "$ROOT"/frontend/gfx.c "$ROOT"/frontend/plat_tvos.c; do
+         "$ROOT"/frontend/modern.c "$ROOT"/frontend/gfx.c "$ROOT"/frontend/plat_tvos.c; do
     clang --target=arm64-apple-tvos13.0 -std=c99 -O2 -nostdinc -isystem "$RES/include" \
           -isystem "$ROOT/platform/apple/darwin/include" -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/frontend" \
           -Wno-incompatible-sysroot -c "$f" -o "$W/obj/$(basename "$f" .c).o"
