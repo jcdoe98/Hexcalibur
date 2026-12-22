@@ -96,7 +96,8 @@ The core reads **your own original game files** at runtime and contains no game 
     mountain tops, with icy spikes and falling snow, tex_mud, tex_sand); mountains bare rock; thin cell outlines
   - fog: grey swirls that turn slowly, a soft cloud-like edge over explored ground; crinkly edges between ground types
   - sea: modern blues shaded by depth, foam along the coast, ripples that move (a 0.1 s tick on the world map, Mac and TV)
-  - roads and rivers: the original's shapes, bent into long curves, with dark edges and detail (cobbled paths and
+  - roads and rivers: the original's shapes, bent into long smooth curves (straight again near cities, so they
+    arrive), with dark edges and detail (cobbled paths and
     roads, specked trails); walls stone bricks, entrenchments earth, both outlined
   - mud: small drawn puddles on the original's mud spots, over the mud texture; sand: the texture only
   - art from GAME/modern (tools/modern_pack.py): rough, hills, mountains, brush, trees, houses; trees drawn on top;

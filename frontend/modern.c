@@ -116,6 +116,7 @@ static uint32_t line_colour(int type)
 
 static double fbm(double x, double y);
 static double lattice(int x, int y);
+static double noise(double x, double y);
 static uint32_t shade(uint32_t c, double f)
 {
     int r = (int)((c >> 16 & 255) * f), g = (int)((c >> 8 & 255) * f), b = (int)((c & 255) * f);
@@ -128,15 +129,23 @@ static int is_wall(int t) { return t == 7 || (t >= 16 && t <= 19); }
 /* the line drawings (the original's at 1x, ln) turned into the modern overlay at 2x (ov, 0 = none):
    roads and rivers follow a gently wobbled copy of their shape, with darker edges and surface
    detail (cobbles, dirt specks); forts and walls become stone or earthworks with a dark outline */
-static void build_lines(const uint32_t *ln, uint32_t *ov, int sx, int sy)
+static void build_lines(const uint32_t *ln, uint32_t *ov, int sx, int sy, const int (*cities)[2], int ncities)
 {
     #define LN(x, y) ((x) < 0 || (y) < 0 || (x) >= 320 || (y) >= 176 ? 0u : ln[(y) * 320 + (x)])
     for (int Y = 0; Y < MODERN_H; Y++)
         for (int X = 0; X < MODERN_W; X++) {
             int wx = X + sx * 64, wy = Y + sy * 64;
             ov[Y * MODERN_W + X] = 0;
-            double dx = (fbm(wx / 56.0 + 17.1, wy / 56.0 + 3.7) - 0.47) * 40;   /* the wobble: long, visible bends */
-            double dy = (fbm(wx / 56.0 + 4.9, wy / 56.0 + 21.3) - 0.47) * 40;
+            /* the wobble: long, visible bends from one smooth noise octave. Steep changes in the shift
+               squeeze or stretch the road (fbm's fine octaves swelled it into blobs), so only gentle ones */
+            double dx = (noise(wx / 90.0 + 17.1, wy / 90.0 + 3.7) - 0.5) * 44;
+            double dy = (noise(wx / 90.0 + 4.9, wy / 90.0 + 21.3) - 0.5) * 44;
+            double near = 1e9;                                                 /* roads run straight into cities */
+            for (int k = 0; k < ncities; k++) {
+                double ex = X - cities[k][0], ey = Y - cities[k][1], d = sqrt(ex * ex + ey * ey);
+                if (d < near) near = d;
+            }
+            if (near < 96) { double f = near < 24 ? 0 : (near - 24) / 72; f = f * f * (3 - 2 * f); dx *= f; dy *= f; }
             int qx = (int)floor((X + dx) / 2), qy = (int)floor((Y + dy) / 2);
             uint32_t v = LN(qx, qy);
             int t = v >> 24 ? (int)(v & 255) : 0;
@@ -811,7 +820,19 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
         soa_canvas lc = { ln, 320, 176 };
         if (s) soa_render_world_lines(s, &lc, sx, sy, 1);   /* mud and sand: drawn later, ours */
         else soa_render_cells_lines(m->cells, m->w, m->h, m->layers, &lc, sx, sy, 1);
-        build_lines(ln, lnov, sx, sy);
+        int cities[64][2], nc = 0;                       /* the cities in view: where their roads must arrive */
+        if (s)
+            for (int x = sx; x <= sx + 9 && x < m->w; x++)
+                for (int y = sy; y <= sy + 5 && y < m->h; y++) {
+                    soa_world_pic list[48];
+                    int n = soa_world_hex_pictures(s, x, y, list, 48);
+                    for (int k = 0; k < n && nc < 64; k++)
+                        if (list[k].pic >= 1 && list[k].pic <= 20) {
+                            cities[nc][0] = ((x - sx) * 32 + 16) * 2;
+                            cities[nc][1] = ((y - sy) * 32 - (x & 1) * 16 + 16) * 2; nc++;
+                        }
+                }
+        build_lines(ln, lnov, sx, sy, (const int (*)[2])cities, nc);
     }
     /* the fog's soft edge: distance (in pixels) to the nearest fog, then a cloud-like falloff
        over about 30 px, puffed out by noise; never over the fog cells themselves */
