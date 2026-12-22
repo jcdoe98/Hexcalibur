@@ -114,7 +114,7 @@ static void draw_cell(win *w, const soa_pics *p, const int *cells, int layers, i
     int cx = ox + 16, cy = oy + 16;
     if (!explored) { if (!w->lines) rect(w, ox, oy, ox + 31, oy + 31, 4, 0x44); return; }   /* 1868h */
     int c0 = cells[0], t = c0 >> 8 & 255;
-    if (w->lines) {                                     /* the modern map: roads, rivers (tagged), mud, sand, forts, walls (original colours) */
+    if (w->lines) {                                     /* the modern map: roads, rivers, forts, walls (tagged); mud, sand (original colours) */
         for (int l = layers; l >= 1; l--) {
             int c = cells[l];
             if (c <= 0) continue;
@@ -126,8 +126,8 @@ static void draw_cell(win *w, const soa_pics *p, const int *cells, int layers, i
             else if (lt == 21) path(w, cx, cy, a, b, 0, 5, 0x1122);
             else if (lt == 22) path(w, cx, cy, a, b, 1, 3, 0x1122);
             else if (lt == 23) path(w, cx, cy, a, b, 2, 1, 0x1122);
-            else {                                       /* the rest in the original's own colours (tag 0) */
-                w->tag = 0;
+            else {                                       /* forts and walls keep their type; mud and sand (tag 0) their colours */
+                if (lt != 7 && (lt < 16 || lt > 19)) w->tag = 0;
                 if (lt == 3 && !w->no_mud) {
                     for (int g = 0; g <= a && g < 4; g++)
                         for (int i = 0; i < 3; i++) rect(w, cx + spots3[g][i][0], cy + spots3[g][i][1], cx + spots3[g][i][0] + 7, cy + spots3[g][i][1] + 2, 10, 0x66);

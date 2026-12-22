@@ -32,7 +32,7 @@ this file lists what is still open.
 
 ## Modern Map (restarted 2026-12-21)
 - [x] (2026-12-21) Cities on the modern map: art, original name plate, blue/red outline
-- [ ] Forts, walls: still the original's colours (sand done 2026-12-22)
+- [x] (2026-12-22) Forts, walls: stone bricks and earthworks (sand done 2026-12-22)
 - [ ] Some early unit picks (01, 04, 07) keep a thin pink line at the feet
 - [ ] Shore pieces (33-44) not drawn; crinkly shores stand in
 - [x] (2026-12-22) Unit figures: all 28 classes picked

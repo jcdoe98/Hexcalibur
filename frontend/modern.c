@@ -42,6 +42,8 @@ typedef struct { uint32_t *px; int w, h; } img;
 static img grass;                                       /* modern/tex_grass.pam: plains and forest ground */
 static img earth;                                       /* modern/tex_earth.pam: rough and hill ground */
 static img plain, top;                                  /* modern/tex_plain.pam, tex_top.pam: plains, mountain tops */
+static img mudt;                                        /* modern/tex_mud.pam: mud cells */
+static img sand;                                        /* modern/tex_sand.pam: sand cells */
 
 /* a simple ground texture, in map coordinates. Grass: two greens mixed (yellower and deeper)
    with soft patches of bare dirt showing through, which gives it depth; bare ground: soft
@@ -63,6 +65,8 @@ static uint32_t textured(uint32_t c, int wx, int wy)
 {
     if (c == PLAIN && plain.px) return tex_at(&plain, wx, wy);   /* grassland */
     if (c == TOP && top.px) return tex_at(&top, wx, wy);         /* summit rock and snow */
+    if (c == MUD && mudt.px) return tex_at(&mudt, wx, wy);       /* wet churned mud */
+    if (c == SAND && sand.px) return tex_at(&sand, wx, wy);      /* dry sand */
     uint32_t base = c;
     if ((c == PLAIN || c == FOREST || c == ROUGH || c == HILL) && grass.px) {   /* the grass texture, by map position */
         uint32_t t = grass.px[(wy % grass.h + grass.h) % grass.h * grass.w + (wx % grass.w + grass.w) % grass.w] & 0xffffff;
@@ -110,11 +114,76 @@ static uint32_t line_colour(int type)
     }
 }
 
+static double fbm(double x, double y);
+static double lattice(int x, int y);
+static uint32_t shade(uint32_t c, double f)
+{
+    int r = (int)((c >> 16 & 255) * f), g = (int)((c >> 8 & 255) * f), b = (int)((c & 255) * f);
+    return (uint32_t)(r > 255 ? 255 : r) << 16 | (uint32_t)(g > 255 ? 255 : g) << 8 | (uint32_t)(b > 255 ? 255 : b);
+}
+
+static int is_way(int t) { return (t >= 11 && t <= 13) || (t >= 21 && t <= 23); }   /* roads and rivers */
+static int is_wall(int t) { return t == 7 || (t >= 16 && t <= 19); }
+
+/* the line drawings (the original's at 1x, ln) turned into the modern overlay at 2x (ov, 0 = none):
+   roads and rivers follow a gently wobbled copy of their shape, with darker edges and surface
+   detail (cobbles, dirt specks); forts and walls become stone or earthworks with a dark outline */
+static void build_lines(const uint32_t *ln, uint32_t *ov, int sx, int sy)
+{
+    #define LN(x, y) ((x) < 0 || (y) < 0 || (x) >= 320 || (y) >= 176 ? 0u : ln[(y) * 320 + (x)])
+    for (int Y = 0; Y < MODERN_H; Y++)
+        for (int X = 0; X < MODERN_W; X++) {
+            int wx = X + sx * 64, wy = Y + sy * 64;
+            ov[Y * MODERN_W + X] = 0;
+            double dx = (fbm(wx / 56.0 + 17.1, wy / 56.0 + 3.7) - 0.47) * 40;   /* the wobble: long, visible bends */
+            double dy = (fbm(wx / 56.0 + 4.9, wy / 56.0 + 21.3) - 0.47) * 40;
+            int qx = (int)floor((X + dx) / 2), qy = (int)floor((Y + dy) / 2);
+            uint32_t v = LN(qx, qy);
+            int t = v >> 24 ? (int)(v & 255) : 0;
+            if (is_way(t)) {
+                int edge = 0;                                                    /* a side of it, close by */
+                for (int k = 0; k < 4 && !edge; k++) {
+                    int ex = (int)floor((X + dx + (k == 0 ? 2 : k == 1 ? -2 : 0)) / 2), ey = (int)floor((Y + dy + (k == 2 ? 2 : k == 3 ? -2 : 0)) / 2);
+                    uint32_t e = LN(ex, ey);
+                    if (!(e >> 24) || !is_way((int)(e & 255))) edge = 1;
+                }
+                uint32_t c = line_colour(t);
+                if (t == 11) {                                                   /* trail: dirt with specks */
+                    if (lattice(wx, wy) > 0.82) c = shade(c, 0.82);
+                    else if (lattice(wx + 7, wy) > 0.9) c = shade(c, 1.1);
+                } else if (t <= 13) {                                            /* path and road: cobbles */
+                    int row = wy >> 2, col = (wx + (row & 1) * 2) >> 2;
+                    c = (wx + (row & 1) * 2) % 4 == 0 || wy % 4 == 0 ? shade(c, 0.78) : shade(c, 0.9 + 0.18 * lattice(col, row));
+                } else c = shade(c, 0.94 + 0.12 * fbm(wx / 6.0 + 1.3, wy / 6.0 + 2.9));   /* water: a little life */
+                ov[Y * MODERN_W + X] = 0xff000000u | (edge ? shade(c, t <= 13 ? 0.68 : 0.8) : c);
+                continue;
+            }
+            v = LN(X / 2, Y / 2);                                                /* walls stay on the original's lines */
+            if (!(v >> 24)) continue;
+            t = (int)(v & 255);
+            if (is_way(t)) continue;                                               /* a road's old, unbent place */
+            if (!is_wall(t)) { ov[Y * MODERN_W + X] = 0xff000000u | (v & 0xffffff); continue; }   /* anything else as drawn */
+            int edge = 0;
+            for (int k = 0; k < 4 && !edge; k++) {
+                uint32_t e = LN(X / 2 + (k == 0) - (k == 1), Y / 2 + (k == 2) - (k == 3));
+                if (!(e >> 24) || !is_wall((int)(e & 255))) edge = 1;
+            }
+            uint32_t c;
+            if (t == 16) c = shade(0x7a5a36, 0.88 + 0.2 * lattice(wx >> 1, wy >> 1));          /* entrenchment: earth */
+            else {                                                                         /* stone: bricks */
+                uint32_t base = t == 19 ? 0x6e6660 : 0xa89a84;
+                int row = wy / 3, off = (row & 1) * 3, brick = (wx + off) / 6;
+                c = wy % 3 == 0 || (wx + off) % 6 == 0 ? shade(base, 0.62) : shade(base, 0.9 + 0.18 * lattice(brick, row));
+            }
+            ov[Y * MODERN_W + X] = 0xff000000u | (edge ? 0x2a2420 : c);
+        }
+    #undef LN
+}
+
 /* the art: GAME/modern/feature_NN.pam (tools/modern_pack.py), each the original FEATURE
    picture's box at 2x, RGBA. Loaded on first use; a missing file draws nothing. */
 static img feature[45];
-static img unit[29];
-static img sand;                                        /* modern/tex_sand.pam: fills the sand patches */                                    /* UNIT pictures by class (an army word's high byte) */
+static img unit[29];                                    /* UNIT pictures by class (an army word's high byte) */
 static int loaded;
 
 static void load_pam(const char *path, img *out)
@@ -160,6 +229,8 @@ static void load_art(const app *a)
     load_pam(path, &plain);
     snprintf(path, sizeof path, "%s/modern/tex_top.pam", a->p->game_dir);
     load_pam(path, &top);
+    snprintf(path, sizeof path, "%s/modern/tex_mud.pam", a->p->game_dir);
+    load_pam(path, &mudt);
     snprintf(path, sizeof path, "%s/modern/tex_sand.pam", a->p->game_dir);
     load_pam(path, &sand);
     for (int n = 1; n < 29; n++) {
@@ -608,7 +679,8 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
     static unsigned char wm[MODERN_W * MODERN_H], grid[MODERN_W * MODERN_H], fogm[MODERN_W * MODERN_H], topm[MODERN_W * MODERN_H];   /* water (1) / land (2); cell edges */
     static short dist[MODERN_W * MODERN_H];
     static uint32_t cache[MODERN_W * MODERN_H];          /* the ground with the still sea, kept for water ticks */
-    static float phase[MODERN_W * MODERN_H], falpha[MODERN_W * MODERN_H];   /* ripple phase; fog over explored ground */
+    static float phase[MODERN_W * MODERN_H], falpha[MODERN_W * MODERN_H];
+    static uint32_t lnov[MODERN_W * MODERN_H];           /* roads, rivers and walls at 2x, made with the ground */   /* ripple phase; fog over explored ground */
     static int csx, csy, cached, cworld;
     if (!a->anim_tick || !cached || sx != csx || sy != csy || cworld != (s != NULL)) {   /* a full redraw; a tick only moves the water */
     memset(wm, 0, sizeof wm);
@@ -712,6 +784,13 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
             phase[i] = (float)(wy * 0.35 + wx * 0.08 + fbm(wx / 40.0, wy / 40.0) * 9.0);
         }
     memcpy(cache, out, sizeof cache);
+    {
+        static uint32_t ln[320 * 176];                   /* the original's line drawings, at 1x */
+        soa_canvas lc = { ln, 320, 176 };
+        if (s) soa_render_world_lines(s, &lc, sx, sy, 1);   /* mud and sand: drawn later, ours */
+        else soa_render_cells_lines(m->cells, m->w, m->h, m->layers, &lc, sx, sy, 1);
+        build_lines(ln, lnov, sx, sy);
+    }
     /* the fog's soft edge: distance (in pixels) to the nearest fog, then a cloud-like falloff
        over about 30 px, puffed out by noise; never over the fog cells themselves */
     for (int i = 0; i < MODERN_W * MODERN_H; i++) dist[i] = fogm[i] ? 0 : 999;
@@ -783,20 +862,7 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
                 }
         }
     }
-    static uint32_t ln[320 * 176];                       /* roads and rivers, the original's, at 2x */
-    soa_canvas lc = { ln, 320, 176 };
-    if (s) soa_render_world_lines(s, &lc, sx, sy, 1);    /* mud: drawn below, ours */
-    else soa_render_cells_lines(m->cells, m->w, m->h, m->layers, &lc, sx, sy, 1);
-    for (int j = 0; j < 176; j++)
-        for (int i = 0; i < 320; i++) {
-            uint32_t v = ln[j * 320 + i];
-            if (!(v >> 24)) continue;
-            for (int dj = 0; dj < 2; dj++)
-                for (int di = 0; di < 2; di++) {
-                    int t = (int)(v & 255);          /* roads and rivers carry their type; the rest its colour */
-                    out[(j * 2 + dj) * MODERN_W + i * 2 + di] = (t >= 11 && t <= 13) || (t >= 21 && t <= 23) ? line_colour(t) : v & 0xffffff;
-                }
-        }
+    for (int i = 0; i < MODERN_W * MODERN_H; i++) if (lnov[i]) out[i] = lnov[i] & 0xffffff;   /* roads, rivers, walls */
     for (int x = sx; x <= sx + 9 && x < m->w; x++)       /* mud: a simple wet patch on each of the original's spots */
             for (int y = sy; y <= sy + 5 && y < m->h; y++) {
                 if (x < 0 || y < 0 || !explored(m, x, y)) continue;
@@ -820,30 +886,6 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
                     }
                 }
             }
-    for (int x = sx; x <= sx + 9 && x < m->w; x++)       /* sand: the sand texture in an oval on each of the original's spots */
-        for (int y = sy; y <= sy + 5 && y < m->h; y++) {
-            if (x < 0 || y < 0 || !explored(m, x, y)) continue;
-            for (int l = 1; l <= m->layers; l++) {
-                int c = cellv(m, l, x, y);
-                if (c <= 0 || (c >> 8 & 255) != 4) continue;
-                int sp[12][2], n = soa_sand_spots(c, sp, 12);
-                int ox = (x - sx) * 32, oy = (y - sy) * 32 - (x & 1) * 16;
-                for (int k = 0; k < n; k++) {          /* the 10 x 6 spot at 2x: a 20 x 12 oval */
-                    int X = (ox + sp[k][0]) * 2, Y = (oy + sp[k][1]) * 2;
-                    for (int j = 0; j < 12; j++)
-                        for (int i = 0; i < 20; i++) {
-                            double u = (i - 9.5) / 10.0, v = (j - 5.5) / 6.0, r = u * u + v * v;
-                            if (r > 1.0) continue;
-                            int px = X + i, py = Y + j;
-                            if (px < 0 || py < 0 || px >= MODERN_W || py >= MODERN_H) continue;
-                            int wx = px + sx * 64, wy = py + sy * 64;
-                            uint32_t col = sand.px ? sand.px[(wy % sand.h + sand.h) % sand.h * sand.w + (wx % sand.w + sand.w) % sand.w] & 0xffffff : 0xd8c08a;
-                            if (r > 0.75) col = darker(col) + 0x303030;   /* a soft rim */
-                            out[py * MODERN_W + px] = col;
-                        }
-                }
-            }
-        }
     for (int pass = 0; pass < 2; pass++)                 /* the pictures with art, where the original puts them; */
     for (int x = sx; x <= sx + 9 && x < m->w; x++)       /* the trees (29) in a second pass, on top of the rest */
         for (int y = sy; y <= sy + 5 && y < m->h; y++) {

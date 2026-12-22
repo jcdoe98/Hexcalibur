@@ -444,9 +444,9 @@ int soa_cell_pictures(int layer, int cell, soa_world_pic *out, int max);
 /* The original's map window (HEXWINDOW): 10 x 6 cells from scroll_x, scroll_y into a
    320 x 176 canvas, ground fills, roads, rivers, walls and pictures, EGA colours. */
 void soa_render_world(const soa_state *s, const soa_pics *p, soa_canvas *c, int scroll_x, int scroll_y);
-/* the same window's line drawings only (original shapes): trails, paths, roads and rivers
-   with each pixel's low byte its layer type (11-13, 21-23); mud, sand, forts and walls in
-   the original's colours; alpha 0 elsewhere */
+/* the same window's line drawings only (original shapes): trails, paths, roads, rivers, forts
+   and walls with each pixel's low byte its layer type (7, 11-13, 16-19, 21-23); mud and sand
+   in the original's colours; alpha 0 elsewhere */
 void soa_render_world_lines(const soa_state *s, soa_canvas *c, int scroll_x, int scroll_y, int no_mud);   /* no_mud: leave out mud and sand */
 /* a mud cell's (layer type 3) spots: top-left x, y within the 32 x 32 cell, each 8 x 3 */
 int  soa_mud_spots(int cell, int out[][2], int max);
