@@ -47,7 +47,8 @@ void gfx_thick_line(gfx *g, int x0, int y0, int x1, int y1, uint32_t c)
     gfx_line(g, x0, y0 + 1, x1, y1 + 1, c);
 }
 
-void gfx_text(gfx *g, int x, int y, const char *s, uint32_t c)
+/* the old 8x16 font (kept for reference; all text now goes through gfx_text below) */
+void gfx_text_mono(gfx *g, int x, int y, const char *s, uint32_t c)
 {
     for (; *s; s++, x += GFX_CW) {
         unsigned ch = (unsigned char)*s;
@@ -71,6 +72,30 @@ static void ui_font(int font, const unsigned char **w, const unsigned char (**of
 {
     if (font == GFX_BAR) { *w = ui_bar_w; *off = ui_bar_off; *px = ui_bar_px; }
     else { *w = ui_menu_w; *off = ui_menu_off; *px = ui_menu_px; }
+}
+
+/* Text in the UI font, laid out on the old font's 8 px grid so tables keep their columns: the
+   string splits into cells at runs of two or more spaces (single spaces stay inside a cell), each
+   cell starts where it did in the old font, and a cell that is a number (digits, sign, %, .)
+   lines up on its right edge instead, as the old columns did. */
+void gfx_text(gfx *g, int x, int y, const char *s, uint32_t c)
+{
+    int n = (int)strlen(s), i = 0;
+    while (i < n) {
+        while (i < n && s[i] == ' ') i++;
+        if (i >= n) break;
+        int j = i;
+        while (j < n && !(s[j] == ' ' && (j + 1 >= n || s[j + 1] == ' '))) j++;   /* the cell is s[i..j) */
+        char cell[256];
+        int len = j - i < 255 ? j - i : 255, num = 1;
+        memcpy(cell, s + i, (size_t)len); cell[len] = 0;
+        for (int k = 0; k < len; k++)
+            if (!((cell[k] >= '0' && cell[k] <= '9') || cell[k] == '+' || cell[k] == '-' || cell[k] == '%' || cell[k] == '.')) num = 0;
+        int cx = x + i * GFX_CW;
+        if (num) cx = x + j * GFX_CW - gfx_text_ui_width(cell, GFX_MENU);
+        gfx_text_ui(g, cx, y, cell, c, GFX_MENU);
+        i = j;
+    }
 }
 
 int gfx_text_ui_width(const char *s, int font)

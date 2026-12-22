@@ -47,6 +47,15 @@ void fe_queue_line(app *a, const char *line)
             while (n > 20 && s[n] != ' ') n--;
             if (s[n] != ' ') n = MSG_W;
         }
+        for (;;) {                                       /* the font is proportional: check the width too */
+            char t[MSG_W + 1];
+            memcpy(t, s, n); t[n] = 0;
+            if (gfx_text_ui_width(t, GFX_MENU) <= MSG_W * GFX_CW) break;
+            size_t m = n - 1;
+            while (m > 10 && s[m] != ' ') m--;
+            if (m <= 10) break;
+            n = m;
+        }
         memcpy(a->msg[a->nmsg], s, n);
         a->msg[a->nmsg][n] = 0;
         a->nmsg++;
@@ -219,7 +228,7 @@ void fe_popup(app *a, const char *title, char lines[][MSG_W + 1], int n)
         if (band) draw_scene(a, bx, x + (w - (bx[2] - bx[0]) * zoom) / 2, y + 12, zoom);
         for (int i = 0; i < rows; i++) gfx_text(&a->g, x + 16, y + 14 + band + i * GFX_CH, lines[top + i], C_TEXT);
         const char *hint = top + vis < n ? "v more" : "OK";
-        gfx_text(&a->g, x + w - 16 - (int)strlen(hint) * GFX_CW, y + h - 20, hint, C_DIM);
+        gfx_text(&a->g, x + w - 16 - gfx_text_ui_width(hint, GFX_MENU), y + h - 20, hint, C_DIM);
         fe_present(a);
         int k = fe_wait(a);
         if (k == FE_UP && top > 0) top--;
@@ -367,7 +376,7 @@ int fe_enter_text(app *a, const char *title, char *buf, int len)
         fe_panel(a, x, y, w, h, title);
         gfx_fill(&a->g, x + 16, y + 14, w - 32, 18, 0x080810);
         fe_text(a, x + 20, y + 15, C_HI, "%s", buf);
-        gfx_fill(&a->g, x + 20 + n * GFX_CW, y + 28, GFX_CW - 1, 2, C_HI);
+        gfx_fill(&a->g, x + 20 + gfx_text_ui_width(buf, GFX_MENU), y + 28, GFX_CW - 1, 2, C_HI);
         for (int i = 0; i < 5; i++)
             for (int j = 0; j < 13; j++) {
                 int px = x + 20 + j * 20, py = y + 42 + i * 20;

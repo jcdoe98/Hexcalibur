@@ -5,6 +5,7 @@
  * The game runs on its own thread and blocks in wait_input; UIKit runs the main thread.
  *   Siri Remote: swipe or click the edges = arrows, click = OK, Menu (<) = Back,
  *   Play/Pause = the game menu. Game controllers send the same presses (A, B, d-pad).
+ *   A held direction repeats (after 0.3 s, then 10 a second) until it is released.
  *   The TV button still leaves the app.
  * Frames go to a CALayer, scaled to the screen with sharp pixels. Sound goes through an
  * AudioQueue. The game files are the "game" folder in the app; saves go to
@@ -117,13 +118,41 @@ static void push_action(int a)
     pthread_mutex_unlock(&g_lock);
 }
 
+/* Holding a direction repeats it: once on the press, again after REP_FIRST, then every REP_EVERY
+   until the release. Repeats are made only while the game is waiting for input, so they never
+   queue up behind a slow frame and the cursor stops when the button is let go. */
+#define REP_FIRST 0.30
+#define REP_EVERY 0.10
+static int g_held = FE_NONE;                     /* the direction held down, guarded by g_lock */
+static double g_next_rep;
+
+extern uint64_t clock_gettime_nsec_np(int clock_id);   /* <time.h>; 6 = CLOCK_MONOTONIC */
+static double mono(void) { return clock_gettime_nsec_np(6) / 1e9; }
+
+static void timed_wait(double sec)
+{
+    if (sec < 0.001) sec = 0.001;
+    tv_timespec ts = { (long)sec, (long)((sec - (long)sec) * 1e9) };
+    pthread_cond_timedwait_relative_np(&g_cond, &g_lock, &ts);
+}
+
+/* with g_lock held: the next queued action, a due repeat, or FE_NONE */
+static int take_action(void)
+{
+    if (g_head != g_tail) { int a = g_queue[g_head]; g_head = (g_head + 1) % 64; return a; }
+    if (g_held != FE_NONE && mono() >= g_next_rep) { g_next_rep = mono() + REP_EVERY; return g_held; }
+    return FE_NONE;
+}
+
 static int tv_wait(void *ctx)
 {
     (void)ctx;
     pthread_mutex_lock(&g_lock);
-    while (g_head == g_tail) pthread_cond_wait(&g_cond, &g_lock);
-    int a = g_queue[g_head];
-    g_head = (g_head + 1) % 64;
+    int a;
+    while ((a = take_action()) == FE_NONE) {
+        if (g_held != FE_NONE) timed_wait(g_next_rep - mono());
+        else pthread_cond_wait(&g_cond, &g_lock);
+    }
     pthread_mutex_unlock(&g_lock);
     return a;
 }
@@ -131,11 +160,15 @@ static int tv_wait(void *ctx)
 static int tv_wait_timeout(void *ctx, int ms)
 {
     (void)ctx;
-    tv_timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    double until = mono() + ms / 1000.0;
     pthread_mutex_lock(&g_lock);
-    if (g_head == g_tail) pthread_cond_timedwait_relative_np(&g_cond, &g_lock, &ts);
-    int a = FE_NONE;
-    if (g_head != g_tail) { a = g_queue[g_head]; g_head = (g_head + 1) % 64; }
+    int a;
+    while ((a = take_action()) == FE_NONE) {
+        double left = until - mono();
+        if (left <= 0) break;
+        if (g_held != FE_NONE && g_next_rep - mono() < left) left = g_next_rep - mono();
+        timed_wait(left);
+    }
     pthread_mutex_unlock(&g_lock);
     return a;
 }
@@ -149,8 +182,28 @@ static void presses_began(id self, SEL cmd, id presses, id event)
     long n = ML(all, "count");
     for (long i = 0; i < n; i++) {
         long t = ML(MI(all, "objectAtIndex:", i), "type");
+        if (t >= 0 && t < 4) {                           /* a direction: held until released */
+            pthread_mutex_lock(&g_lock);
+            g_held = map[t];
+            g_next_rep = mono() + REP_FIRST;
+            pthread_mutex_unlock(&g_lock);
+        }
         if (t >= 0 && t < 7) push_action(map[t]);
     }
+}
+/* a direction let go (or the press cancelled) stops its repeat */
+static void presses_ended(id self, SEL cmd, id presses, id event)
+{
+    (void)self; (void)cmd; (void)event;
+    static const int map[4] = { FE_UP, FE_DOWN, FE_LEFT, FE_RIGHT };
+    id all = M(presses, "allObjects");
+    long n = ML(all, "count");
+    pthread_mutex_lock(&g_lock);
+    for (long i = 0; i < n; i++) {
+        long t = ML(MI(all, "objectAtIndex:", i), "type");
+        if (t >= 0 && t < 4 && g_held == map[t]) g_held = FE_NONE;
+    }
+    pthread_mutex_unlock(&g_lock);
 }
 /* swallowed, so Menu never falls through to the system and closes the app */
 static void presses_other(id self, SEL cmd, id presses, id event) { (void)self; (void)cmd; (void)presses; (void)event; }
@@ -348,9 +401,9 @@ int main(int argc, char **argv)
 
     Class vc = objc_allocateClassPair(C("UIViewController"), "SOAViewController", 0);
     class_addMethod(vc, S("pressesBegan:withEvent:"), (IMP)presses_began, "v@:@@");
-    class_addMethod(vc, S("pressesEnded:withEvent:"), (IMP)presses_other, "v@:@@");
+    class_addMethod(vc, S("pressesEnded:withEvent:"), (IMP)presses_ended, "v@:@@");
     class_addMethod(vc, S("pressesChanged:withEvent:"), (IMP)presses_other, "v@:@@");
-    class_addMethod(vc, S("pressesCancelled:withEvent:"), (IMP)presses_other, "v@:@@");
+    class_addMethod(vc, S("pressesCancelled:withEvent:"), (IMP)presses_ended, "v@:@@");
     class_addMethod(vc, S("swiped:"), (IMP)swiped, "v@:@");
     objc_registerClassPair(vc);
 

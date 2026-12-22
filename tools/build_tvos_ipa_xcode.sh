@@ -27,6 +27,12 @@ xcrun --sdk appletvos clang --target=arm64-apple-tvos13.0 "$W"/obj/*.o \
 sed -e "s/@BUNDLE_ID@/com.jcdoe98.swordofaragon/" -e "s/@VERSION@/1.0/" -e "s/@BUILD@/2/" \
     "$ROOT/platform/apple/tvos-Info.plist" > "$APP/Info.plist"
 printf 'APPL????' > "$APP/PkgInfo"
+# the icon and top shelf banner (platform/apple/tvos-Assets.xcassets) -> Assets.car, plus their Info.plist keys
+xcrun actool "$ROOT/platform/apple/tvos-Assets.xcassets" --compile "$APP" --platform appletvos \
+    --minimum-deployment-target 13.0 --target-device tv --app-icon "App Icon & Top Shelf Image" \
+    --output-partial-info-plist "$W/assets-info.plist" --output-format human-readable-text \
+    | grep -i -E "error|warning" || true
+/usr/libexec/PlistBuddy -c "Merge $W/assets-info.plist" "$APP/Info.plist" >/dev/null
 mkdir -p "$APP/game"
 for f in "$GAME"/*; do
     case "$(basename "$f")" in *.pdf|*.jpg|DOSBOX|__redist|__support|goggame-*) ;; *) cp -R "$f" "$APP/game/" ;; esac

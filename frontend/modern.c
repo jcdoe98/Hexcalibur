@@ -525,11 +525,11 @@ typedef struct {
     double shafts;       /* light shaft brightness, 0 = off */
     double haze;         /* haze toward the top, 0 = off */
     int motes;           /* drifting dust motes */
-    int tilt_shift;      /* soft top and bottom */
+    double tilt_shift;   /* soft top and bottom: how much of the soft copy at the edges, 0 = off */
     double bloom;        /* glow strength, 0 = off */
     double vignette;     /* corner darkening, 0 = off */
 } fx_preset;
-static const fx_preset FX_LIGHT = { 1, 0.12, 0, 1, 0, 0, 0 };          /* the default: clouds, motes, soft shafts */
+static const fx_preset FX_LIGHT = { 1, 0.12, 0, 1, 0.45, 0, 0.15 };    /* the default: clouds, motes, soft shafts, light tilt-shift and vignette */
 static const fx_preset FX_FULL  = { 1, 0.28, 0.22, 1, 1, 0.55, 0.38 };  /* everything (saved 2026-12-21) */
 static const fx_preset *const fx_presets[] = { &FX_LIGHT, &FX_FULL };   /* 0 is the default */
 static const fx_preset *fx = &FX_LIGHT;
@@ -662,12 +662,12 @@ static void post(uint32_t *out)
         int k = l > 170 ? (l - 170) * 3 : 0;
         for (int c = 0; c < 3; c++) glow[i * 3 + c] = img[i * 3 + c] * k / 255;
     }
-    if (fx->tilt_shift) { blur(img, soft, 4); blur(soft, tmp2, 4); }   /* the tilt-shift's soft copy (twice: smoother) */
+    if (fx->tilt_shift > 0) { blur(img, soft, 4); blur(soft, tmp2, 4); }   /* the tilt-shift's soft copy (twice: smoother) */
     if (fx->bloom > 0) { blur(glow, glow, 6); blur(glow, glow, 6); }   /* the glow, spread (twice) */
     for (int y = 0; y < MODERN_H; y++) {
         double e = fabs(y - MODERN_H * 0.55) / (MODERN_H * 0.5);   /* tilt-shift: sharp band a little below centre */
         double t = e < 0.2 ? 0 : e > 0.8 ? 1 : (e - 0.2) / 0.6;   /* a narrower sharp band, full blur sooner */
-        t = fx->tilt_shift ? t * t * (3 - 2 * t) : 0;
+        t = t * t * (3 - 2 * t) * fx->tilt_shift;
         for (int x = 0; x < MODERN_W; x++) {
             int i = y * MODERN_W + x;
             double dx = (x - MODERN_W / 2.0) / (MODERN_W / 2.0), dy = (y - MODERN_H / 2.0) / (MODERN_H / 2.0);
@@ -972,7 +972,7 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
     }
     if (fx->clouds) clouds(out, sx, sy, a->anim);        /* drifting clouds and their shadows */
     atmosphere(out, a->anim);                            /* light shafts, haze, motes (as the preset says) */
-    if (fx->tilt_shift || fx->bloom > 0 || fx->vignette > 0) post(out);   /* tilt-shift, bloom, vignette */
+    if (fx->tilt_shift > 0 || fx->bloom > 0 || fx->vignette > 0) post(out);   /* tilt-shift, bloom, vignette */
 }
 
 void fe_modern_render(app *a, uint32_t *out, int sx, int sy)

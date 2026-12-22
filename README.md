@@ -81,6 +81,10 @@ The core reads **your own original game files** at runtime and contains no game 
 - App name on the Apple TV: Hexcalibur (bundle id unchanged)
 - Apple TV build: Xcode-only script, tools/build_tvos_ipa_xcode.sh GAME_DIR [OUT.ipa]
 - Apple TV sound: audio session set up; the original's sounds restored
+- Apple TV input: a held d-pad direction repeats (after 0.3 s, then 10 a second) until released; repeats only
+  while the game waits for input
+- Apple TV icon and top shelf: platform/apple/tvos-Assets.xcassets (icon: OSR take A, art repo icon/osr_t1.png;
+  top shelf: icon/banner_t2.png), compiled by actool in tools/build_tvos_ipa_xcode.sh
   - title: fanfare, 3.4 s rest, answering phrase (SWORD 5981h), rest, chirp
   - ERRBEEP on dismissed dialogs (PRINTWAIT/PRINTERROR) and before End Month
   - CHIRP on warnings (deaths, attrition, No Movement Remaining), end of a march,
@@ -104,13 +108,14 @@ The core reads **your own original game files** at runtime and contains no game 
     every picture shrunk to the original's own size and place (its visible part, bottom-centred)
   - the army leader shows its class's modern figure, shrunk to fit its cell
   - cities: your art, the original's name plate, outlined blue if yours, red if opponent or under siege
-  - effects (game menu: Effects: Light / Full): Light = clouds, motes, soft light shafts; Full adds haze,
-    tilt-shift, bloom, vignette
+  - effects (game menu: Effects: Light / Full): Light = clouds, motes, soft light shafts, light tilt-shift
+    (0.45) and vignette (0.15); Full adds haze, bloom, full tilt-shift and stronger vignette (0.38)
+  - rough and hill ground: tex_earth = art repo desc33/tex_earth2_t4.png (reddish arid dirt; hills 22% darker)
   - clouds gather over mountains and mountain tops (world map and battles)
   - battles in Modern mode: the same look on the battle map; one modern figure per stack in its side's colour
     (the original's red / green / magenta / cyan), outlined blue for friends, red for foes
-- Fonts: Cinzel (SIL OFL, baked by tools/bake_ui_fonts.py into frontend/font_ui.h) for menus, titles and the
-  top and bottom bars; other text keeps the 8x16 font
+- Fonts: Cinzel (SIL OFL, baked by tools/bake_ui_fonts.py into frontend/font_ui.h) for all text; tables keep
+  their columns (cells placed on the old 8 px grid, numbers right-aligned); Cinzel has no lowercase (small caps)
 - Linux: docs/LINUX.md (untested)
 - decomp/ moved to a separate private repo (jcdoe98/Hexcalibur-decomp), removed from this
   repo's history; decomp/... paths in docs and comments refer to it
