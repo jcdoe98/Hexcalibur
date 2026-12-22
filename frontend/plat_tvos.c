@@ -54,6 +54,8 @@ extern int pthread_mutex_lock(pthread_mutex_t *);
 extern int pthread_mutex_unlock(pthread_mutex_t *);
 extern int pthread_cond_init(pthread_cond_t *, const void *);
 extern int pthread_cond_wait(pthread_cond_t *, pthread_mutex_t *);
+typedef struct { long tv_sec, tv_nsec; } tv_timespec;   /* struct timespec (time_t is long here) */
+extern int pthread_cond_timedwait_relative_np(pthread_cond_t *, pthread_mutex_t *, const tv_timespec *);
 extern int pthread_cond_signal(pthread_cond_t *);
 extern int pthread_attr_init(pthread_attr_t *);
 extern int pthread_attr_setstacksize(pthread_attr_t *, size_t);
@@ -122,6 +124,18 @@ static int tv_wait(void *ctx)
     while (g_head == g_tail) pthread_cond_wait(&g_cond, &g_lock);
     int a = g_queue[g_head];
     g_head = (g_head + 1) % 64;
+    pthread_mutex_unlock(&g_lock);
+    return a;
+}
+
+static int tv_wait_timeout(void *ctx, int ms)
+{
+    (void)ctx;
+    tv_timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+    pthread_mutex_lock(&g_lock);
+    if (g_head == g_tail) pthread_cond_timedwait_relative_np(&g_cond, &g_lock, &ts);
+    int a = FE_NONE;
+    if (g_head != g_tail) { a = g_queue[g_head]; g_head = (g_head + 1) % 64; }
     pthread_mutex_unlock(&g_lock);
     return a;
 }
@@ -276,6 +290,7 @@ static void *game_thread(void *arg)
     fe_platform p;
     memset(&p, 0, sizeof p);
     p.wait_input = tv_wait;
+    p.wait_timeout = tv_wait_timeout;
     p.present = tv_present;
     p.text_input = NULL;                                 /* the on-screen keyboard */
     p.game_dir = g_game_dir;

@@ -41,6 +41,9 @@ typedef struct fe_platform {
     void (*audio)(void *ctx, const int16_t *samples, int n, int rate);
     /* a line the platform wants shown on the title screen (e.g. a sound error), or NULL */
     const char *notice;
+    /* as wait_input, but give up after ms milliseconds and return FE_NONE (for the modern
+       map's moving water). May be NULL: then nothing animates. */
+    int  (*wait_timeout)(void *ctx, int ms);
 } fe_platform;
 
 /* Run the game until the player quits. Returns 0, or 1 if the game files can't be loaded

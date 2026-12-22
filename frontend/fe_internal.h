@@ -51,6 +51,7 @@ typedef struct app {
     int pic_file;                       /* the file opcode 7 draws from */
     int sound;                          /* SoundOn (2A08h): the command line's V turns it off */
     int modern;                         /* the modern map instead of the classic one */
+    int anim, anim_tick;                /* the modern map's water clock (tenths of a second); a tick redraw */
     struct { int file, n, x, y, scheme; } scene[24];
     int nscene;
     /* move mode */

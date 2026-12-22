@@ -24,8 +24,14 @@ this file lists what is still open.
 
 ## World (ARAGON)
 
+## Tutorial: beginner missions (user's plan, 2026-12-21)
+- [ ] Mission 1, running a city: Aladda's City menu (Develop, Conscript, Tax), building an army
+- [ ] Mission 2, field battle: battle-map basics against a weak army
+- [ ] Mission 3, taking a city: attack a defended city (cover, holding the centre for VP, turn limit)
+- Steps and text are the user's to write.
+
 ## Modern Map (restarted 2026-12-21)
-- [ ] Cities on the modern map (art picked, not drawn yet)
+- [x] (2026-12-21) Cities on the modern map: art, original name plate, blue/red outline
 - [ ] Sand, forts, walls: still the original's colours
 - [ ] Shore pieces (33-44) not drawn; crinkly shores stand in
 - [ ] Unit figures: no picks yet (take A of each class is packed)

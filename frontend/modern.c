@@ -1,9 +1,11 @@
 /*
  * The modern map: the classic map window (10 x 6 cells, same scrolling) drawn at 2x.
- * Ground: land brown and forest cells green (both lightly dithered), water blue, unexplored grey swirls, a thin
- * darker outline around every cell, crinkly shores; then the original's roads and rivers
- * at 2x, the pictures that have art (all but cities and shore pieces) where the original puts
- * them, and the army leader's modern figure.
+ * Ground: land brown and forest cells green (both lightly dithered), the sea shaded by
+ * depth with foam on the coast and ripples that move (a->anim), unexplored grey swirls, a thin
+ * darker outline around every cell, crinkly shores and forest edges; then the original's roads and rivers
+ * at 2x, the pictures that have art (all but shore pieces) where the original puts them, cities
+ * with their original name plate and a red (opponent, under siege) or blue (yours) outline,
+ * and the army leader's modern figure.
  */
 #include "fe_internal.h"
 #include <math.h>
@@ -12,7 +14,14 @@
 #include <string.h>
 
 #define LAND  0xaa5500                      /* the original's ground brown (EGA 6) */
-#define WATER 0x0000aa                      /* EGA blue */
+#define WATER 0x0000aa                      /* the sea's cells (coloured later: see SEA_) */
+#define SEA_SHALLOW_R 0x4a
+#define SEA_SHALLOW_G 0x9c
+#define SEA_SHALLOW_B 0xe0                  /* by the shore */
+#define SEA_DEEP_R 0x1a
+#define SEA_DEEP_G 0x4a
+#define SEA_DEEP_B 0x9a                     /* 48 px out and beyond */
+#define SEA_FOAM 0xd8ecf8                   /* the line along the coast */
 #define FOREST 0x82bc57                     /* forest cells: the green at the tree art's base */
 #define FOG   0x6e7076                      /* unexplored (swirled by fog_at) */
 
@@ -78,7 +87,8 @@ static void load_art(const app *a)
     if (loaded) return;
     loaded = 1;
     /* everything but the cities (1-20) and the bank pieces (33-44); the tree crown has its trunk */
-    static const int wanted[] = { 21, 23, 24, 25, 26, 27, 28, 29, 31, 32 };
+    static const int wanted[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+                                  21, 23, 24, 25, 26, 27, 28, 29, 31, 32 };   /* cities 1-20 without their name plate */
     char path[1200];
     for (int k = 0; k < (int)(sizeof wanted / sizeof *wanted); k++) {
         snprintf(path, sizeof path, "%s/modern/feature_%02d.pam", a->p->game_dir, wanted[k]);
@@ -90,19 +100,73 @@ static void load_art(const app *a)
     }
 }
 
-/* a picture in place of the original's: the original's box (its bounds at x, y) at 2x */
-static void sprite(const app *a, uint32_t *out, int n, int x, int y)
+/* FEATURE.BIN's city plates: 12 rows (24 at 2x), under these four cities, over the rest */
+static int plate_below(int n) { return n == 1 || n == 2 || n == 5 || n == 20; }
+
+/* a picture in place of the original's: the original's box (its bounds at x, y) at 2x;
+   a city's art leaves out the plate. halo: a 3 px outline in that colour (0: none) */
+static void sprite(const app *a, uint32_t *out, int n, int x, int y, uint32_t halo)
 {
     int x0, y0, x1, y1;
     if (!soa_pics_bounds(a->pics, SOA_PIC_FEATURE, n, 0, &x0, &y0, &x1, &y1)) return;
     const img *im = &feature[n];
-    int X = (x + x0) * 2, Y = (y + y0) * 2;
+    int X = (x + x0) * 2, Y = (y + y0) * 2 + (n <= 20 && !plate_below(n) ? 24 : 0);
+    if (halo)
+        for (int j = -3; j < im->h + 3; j++)
+            for (int i = -3; i < im->w + 3; i++) {
+                int px = X + i, py = Y + j, near = 0;
+                if (px < 0 || py < 0 || px >= MODERN_W || py >= MODERN_H) continue;
+                if (i >= 0 && j >= 0 && i < im->w && j < im->h && im->px[j * im->w + i] >> 24 >= 128) continue;
+                for (int dj = -3; dj <= 3 && !near; dj++)
+                    for (int di = -3; di <= 3; di++) {
+                        int u = i + di, v = j + dj;
+                        if (di * di + dj * dj <= 10 && u >= 0 && v >= 0 && u < im->w && v < im->h && im->px[v * im->w + u] >> 24 >= 128) { near = 1; break; }
+                    }
+                if (near) out[py * MODERN_W + px] = halo;
+            }
     for (int j = 0; j < im->h; j++)
         for (int i = 0; i < im->w; i++) {
             uint32_t v = im->px[j * im->w + i];
             int px = X + i, py = Y + j;
             if (v >> 24 < 128 || px < 0 || py < 0 || px >= MODERN_W || py >= MODERN_H) continue;
             out[py * MODERN_W + px] = v & 0xffffff;
+        }
+}
+
+/* the city's own name plate, cut from its FEATURE picture and drawn as the original
+   does, in the holder's colour (ARAGON 0464h): the original's lettering, at twice the size */
+static void city_plate(app *a, uint32_t *out, int n, int x, int y, int status)
+{
+    int x0, y0, x1, y1;
+    if (!soa_pics_bounds(a->pics, SOA_PIC_FEATURE, n, 0, &x0, &y0, &x1, &y1)) return;
+    int w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 12 || w > 200 || h > 200) return;
+    static uint32_t tmp[200 * 200];
+    memset(tmp, 0, sizeof tmp);
+    soa_canvas c = { tmp, w, h };
+    int ca = status >= 300 ? 4 : status >= 200 ? 2 : status >= 100 ? 9 : 3;
+    soa_pics_draw_colours(a->pics, SOA_PIC_FEATURE, n, ca, 0, &c, -x0, -y0);
+    /* the plate's rows: from its edge, any letter tops, then the rows as wide as the plate
+       (at least 60% of the picture); the building starts where the rows get narrower */
+    int below = plate_below(n), started = 0, rows = 0;
+    for (int k = 0; k < h && k < 16; k++) {
+        int j = below ? h - 1 - k : k, l = w, r = -1;
+        for (int i = 0; i < w; i++) if (tmp[j * w + i] >> 24) { if (i < l) l = i; r = i; }
+        int wide = r - l + 1 >= w * 6 / 10;
+        if (wide) started = 1;
+        else if (started) break;
+        rows = k + 1;
+    }
+    int r0 = below ? h - rows : 0;
+    for (int j = r0; j < r0 + rows; j++)
+        for (int i = 0; i < w; i++) {
+            uint32_t v = tmp[j * w + i];
+            if (!(v >> 24)) continue;
+            for (int dj = 0; dj < 2; dj++)
+                for (int di = 0; di < 2; di++) {
+                    int px = (x + x0 + i) * 2 + di, py = (y + y0 + j) * 2 + dj;
+                    if (px >= 0 && py >= 0 && px < MODERN_W && py < MODERN_H) out[py * MODERN_W + px] = v & 0xffffff;
+                }
         }
 }
 
@@ -195,6 +259,14 @@ void fe_modern_render(app *a, uint32_t *out, int sx, int sy)
 {
     const soa_state *s = a->s;
     load_art(a);
+    static unsigned char wm[MODERN_W * MODERN_H], grid[MODERN_W * MODERN_H];   /* water (1) / land (2); cell edges */
+    static short dist[MODERN_W * MODERN_H];
+    static uint32_t cache[MODERN_W * MODERN_H];          /* the ground with the still sea, kept for water ticks */
+    static float phase[MODERN_W * MODERN_H];
+    static int csx, csy, cached;
+    if (!a->anim_tick || !cached || sx != csx || sy != csy) {   /* a full redraw; a tick only moves the water */
+    memset(wm, 0, sizeof wm);
+    memset(grid, 0, sizeof grid);
     for (int i = 0; i < MODERN_W * MODERN_H; i++) out[i] = 0;      /* off the map: black, as the classic */
     for (int x = sx; x <= sx + 9 && x < SOA_MAP_W; x++)
         for (int y = sy; y <= sy + 5 && y < SOA_MAP_H; y++) {
@@ -212,17 +284,66 @@ void fe_modern_render(app *a, uint32_t *out, int sx, int sy)
                     if (X < 0 || Y < 0 || X >= MODERN_W || Y >= MODERN_H) continue;
                     int wx = x * 64 + i, wy = y * 64 - (x & 1) * 32 + j;          /* map pixel */
                     uint32_t cc = c;
-                    if (h.explored) {          /* crinkly shores: water and land decided at a wobbled point */
-                        int k = c == WATER ? 0 : 1, nx, ny;
+                    if (h.explored) {          /* crinkly edges: water, land and forest grass decided at a wobbled point */
+                        int k = c == WATER ? 0 : c == FOREST ? 2 : 1, nx, ny;
                         double dx = (fbm(wx / 22.0, wy / 22.0) - 0.47) * 40, dy = (fbm(wx / 22.0 + 7.1, wy / 22.0 + 3.3) - 0.47) * 40;
                         cell_at(wx + (int)dx, wy + (int)dy, &nx, &ny);
                         int k2 = kind(s, nx, ny);
-                        if (k2 >= 0 && (k2 == 0) != (k == 0)) cc = k2 == 0 ? WATER : k2 == 2 ? FOREST : LAND;
+                        if (k2 >= 0 && k2 != k) cc = k2 == 0 ? WATER : k2 == 2 ? FOREST : LAND;
                     }
                     uint32_t v = !h.explored ? fog_at(wx, wy) : cc == LAND || cc == FOREST ? textured(cc, wx, wy) : cc;
                     out[Y * MODERN_W + X] = i == 0 || j == 0 ? darker(v) : v;   /* each cell's left and top edge: */
-                }                                                              /* with its neighbours', an outline */
+                    if (h.explored) wm[Y * MODERN_W + X] = cc == WATER ? 1 : 2;   /* with its neighbours', an outline */
+                    grid[Y * MODERN_W + X] = i == 0 || j == 0;
+                }
         }
+    /* the water: distance to the nearest land (two-pass chamfer, in pixels), then a modern
+       blue from shallow by the shore to deep, a light foam line on the coast; ripples per frame */
+    for (int i = 0; i < MODERN_W * MODERN_H; i++) dist[i] = wm[i] == 2 ? 0 : 999;
+    for (int y = 0; y < MODERN_H; y++)
+        for (int x = 0; x < MODERN_W; x++) {
+            short *d = &dist[y * MODERN_W + x];
+            if (x > 0 && d[-1] + 2 < *d) *d = d[-1] + 2;
+            if (y > 0 && d[-MODERN_W] + 2 < *d) *d = d[-MODERN_W] + 2;
+            if (x > 0 && y > 0 && d[-MODERN_W - 1] + 3 < *d) *d = d[-MODERN_W - 1] + 3;
+            if (x < MODERN_W - 1 && y > 0 && d[-MODERN_W + 1] + 3 < *d) *d = d[-MODERN_W + 1] + 3;
+        }
+    for (int y = MODERN_H - 1; y >= 0; y--)
+        for (int x = MODERN_W - 1; x >= 0; x--) {
+            short *d = &dist[y * MODERN_W + x];
+            if (x < MODERN_W - 1 && d[1] + 2 < *d) *d = d[1] + 2;
+            if (y < MODERN_H - 1 && d[MODERN_W] + 2 < *d) *d = d[MODERN_W] + 2;
+            if (x < MODERN_W - 1 && y < MODERN_H - 1 && d[MODERN_W + 1] + 3 < *d) *d = d[MODERN_W + 1] + 3;
+            if (x > 0 && y < MODERN_H - 1 && d[MODERN_W - 1] + 3 < *d) *d = d[MODERN_W - 1] + 3;
+        }
+    for (int Y = 0; Y < MODERN_H; Y++)
+        for (int X = 0; X < MODERN_W; X++) {
+            int i = Y * MODERN_W + X;
+            if (wm[i] != 1) continue;
+            double d = dist[i] / 2.0;                    /* pixels to the shore */
+            if (d <= 2.0) { out[i] = grid[i] ? darker(SEA_FOAM) : SEA_FOAM; wm[i] = 3; continue; }   /* foam: still */
+            double t = d > 48 ? 1.0 : (d - 2) / 46.0;   /* shallow to deep over 48 px */
+            int r = (int)(SEA_SHALLOW_R + (SEA_DEEP_R - SEA_SHALLOW_R) * t);
+            int g = (int)(SEA_SHALLOW_G + (SEA_DEEP_G - SEA_SHALLOW_G) * t);
+            int b = (int)(SEA_SHALLOW_B + (SEA_DEEP_B - SEA_SHALLOW_B) * t);
+            out[i] = (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+            int wx = X + sx * 64, wy = Y + sy * 64;       /* the ripple's phase here: bands bent by noise */
+            phase[i] = (float)(wy * 0.35 + wx * 0.08 + fbm(wx / 40.0, wy / 40.0) * 9.0);
+        }
+    memcpy(cache, out, sizeof cache);
+    csx = sx; csy = sy; cached = 1;
+    }
+    /* each frame: the cached ground, the ripples moved on by the clock (a->anim, tenths of a second) */
+    memcpy(out, cache, sizeof cache);
+    for (int i = 0; i < MODERN_W * MODERN_H; i++) {
+        if (wm[i] != 1) continue;
+        uint32_t c = cache[i];
+        if (sin(phase[i] - a->anim * 0.6) > 0.93) {
+            int r = (int)(c >> 16 & 255) + 28, g = (int)(c >> 8 & 255) + 30, b = (int)(c & 255) + 30;
+            c = (uint32_t)(r > 255 ? 255 : r) << 16 | (uint32_t)(g > 255 ? 255 : g) << 8 | (uint32_t)(b > 255 ? 255 : b);
+        }
+        out[i] = grid[i] ? darker(c) : c;
+    }
     static uint32_t ln[320 * 176];                       /* roads and rivers, the original's, at 2x */
     soa_canvas lc = { ln, 320, 176 };
     soa_render_world_lines(s, &lc, sx, sy, 1);           /* mud: drawn below, ours */
@@ -270,7 +391,12 @@ void fe_modern_render(app *a, uint32_t *out, int sx, int sy)
             for (int k = 0; k < n; k++) {
                 int p = list[k].pic;
                 if ((p == 29) != pass) continue;
-                if (p >= 0 && p < 45 && feature[p].px) sprite(a, out, p, ox + list[k].x, oy + list[k].y);
+                if (p < 0 || p >= 45 || !feature[p].px) continue;
+                if (p >= 1 && p <= 20) {                 /* a city: red if hostile, blue if yours, and its plate */
+                    int st = s->v10[ROW_STATUS][p - 1];
+                    sprite(a, out, p, ox + list[k].x, oy + list[k].y, st < 100 ? 0x2a6cff : st >= 310 ? 0xff2a2a : 0);
+                    city_plate(a, out, p, ox + list[k].x, oy + list[k].y, st);
+                } else sprite(a, out, p, ox + list[k].x, oy + list[k].y, 0);
             }
         }
 }

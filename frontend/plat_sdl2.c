@@ -44,11 +44,13 @@ static void redraw(sdlp *p)
     SDL_RenderPresent(p->ren);
 }
 
-static int sdl_wait(void *ctx)
+static int sdl_wait_ms(void *ctx, int ms)
 {
     sdlp *p = ctx;
     SDL_Event e;
-    while (SDL_WaitEvent(&e)) {
+    for (;;) {
+        if (ms >= 0) { if (!SDL_WaitEventTimeout(&e, ms)) return FE_NONE; }   /* timed out (or an error) */
+        else if (!SDL_WaitEvent(&e)) break;
         switch (e.type) {
         case SDL_QUIT:
         case SDL_APP_TERMINATING:
@@ -89,6 +91,9 @@ static int sdl_wait(void *ctx)
     }
     return FE_QUIT;
 }
+
+static int sdl_wait(void *ctx) { return sdl_wait_ms(ctx, -1); }
+static int sdl_wait_timeout(void *ctx, int ms) { return sdl_wait_ms(ctx, ms); }
 
 static void sdl_present(void *ctx, const uint32_t *px, int w, int h)
 {
@@ -139,7 +144,7 @@ int main(int argc, char **argv)
     char *pref = SDL_GetPrefPath("SoAPort", "SwordOfAragon");
     if (pref) { snprintf(save, sizeof save, "%s", pref); SDL_free(pref); }
 
-    fe_platform plat = { &p, sdl_wait, sdl_present, NULL, game, save, (unsigned long)time(NULL), sdl_audio, NULL };
+    fe_platform plat = { &p, sdl_wait, sdl_present, NULL, game, save, (unsigned long)time(NULL), sdl_audio, NULL, sdl_wait_timeout };
     int r = fe_run(&plat);
 
     for (int i = 0; i < 8; i++) if (p.pads[i]) SDL_GameControllerClose(p.pads[i]);

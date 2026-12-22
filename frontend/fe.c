@@ -803,6 +803,18 @@ static void walk(app *a)
     fe_chirp(a);                                       /* MoveDone [27BD] */
 }
 
+/* the world map's wait: on the modern map, a tick every 0.1 s moves the water (FE_NONE) */
+static int map_wait(app *a)
+{
+    a->anim_tick = 0;
+    if (!a->modern || !a->p->wait_timeout) return fe_wait(a);
+    if (a->quit) return FE_BACK;
+    int k = a->p->wait_timeout(a->p->ctx, 100);
+    if (k == FE_QUIT) { a->quit = 1; return FE_BACK; }
+    if (k == FE_NONE) { a->anim++; a->anim_tick = 1; }
+    return k;
+}
+
 static void move_mode(app *a, int ai)
 {
     a->moving = 1;
@@ -816,7 +828,8 @@ static void move_mode(app *a, int ai)
         else a->pathn = 0;
         draw_world(a);
         fe_present(a);
-        int k = fe_wait(a);
+        int k = map_wait(a);
+        if (k == FE_NONE) continue;                      /* a water tick: redraw */
         a->status[0] = 0;
         if (k == FE_UP && a->cy > 0) cursor_to(a, a->cx, a->cy - 1);
         else if (k == FE_DOWN && a->cy < SOA_MAP_H - 1) cursor_to(a, a->cx, a->cy + 1);
@@ -985,7 +998,8 @@ static void play(app *a)
     while (!a->quit) {
         draw_world(a);
         fe_present(a);
-        int k = fe_wait(a);
+        int k = map_wait(a);
+        if (k == FE_NONE) continue;                      /* a water tick: redraw */
         a->status[0] = 0;
         if (k == FE_UP && a->cy > 0) cursor_to(a, a->cx, a->cy - 1);
         else if (k == FE_DOWN && a->cy < SOA_MAP_H - 1) cursor_to(a, a->cx, a->cy + 1);
