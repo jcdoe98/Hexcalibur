@@ -119,6 +119,10 @@ The core reads **your own original game files** at runtime and contains no game 
     (the original's red / green / magenta / cyan), outlined blue for friends, red for foes
 - Fonts: Cinzel (SIL OFL, baked by tools/bake_ui_fonts.py into frontend/font_ui.h) for all text; tables keep
   their columns (cells placed on the old 8 px grid, numbers right-aligned); Cinzel has no lowercase (small caps)
+- Tutorial (title menu): Mission 1, running a city (frontend/tutorial.c): a fresh unsaved game (warrior "Heir",
+  easy/easy, standard units); a lesson box the first time each screen is reached; goal on the bottom bar:
+  Conscript in Aladda, Make a unit, Camp; then MISSION COMPLETE and back to the title. Text:
+  docs/tutorial/mission1_city_DRAFT.md
 - Linux: docs/LINUX.md (untested)
 - decomp/ moved to a separate private repo (jcdoe98/Hexcalibur-decomp), removed from this
   repo's history; decomp/... paths in docs and comments refer to it

@@ -53,6 +53,9 @@ typedef struct app {
     int modern;                         /* the modern map instead of the classic one */
     int anim, anim_tick;                /* the modern map's water clock (tenths of a second); a tick redraw */
     int fx_full;                        /* the modern map's effects: 0 light (default), 1 full */
+    int tutorial;                       /* a tutorial game (frontend/tutorial.c): never saved */
+    int tut_step, tut_done;             /* its goal step (0-2, 3 done); set when the mission ends */
+    unsigned tut_seen;                  /* lessons already shown (bit per TUT_*) */
     struct { int file, n, x, y, scheme; } scene[24];
     int nscene;
     /* move mode */
@@ -62,6 +65,12 @@ typedef struct app {
 
 
 void fe_present(app *a);
+/* tutorial.c: Mission 1 (running a city) */
+enum { TUT_MAP, TUT_CITY, TUT_DEVELOP, TUT_CONSCRIPT, TUT_TAX, TUT_ARMY, TUT_END, TUT_CAMP, TUT_LESSONS };
+enum { TUT_EV_CONSCRIPT, TUT_EV_MAKE, TUT_EV_CAMP };
+void tut_lesson(app *a, int id);       /* shows lesson id the first time (tutorial games only) */
+const char *tut_goal(const app *a);    /* the goal line for the bottom bar, or NULL */
+void tut_event(app *a, int ev);        /* the player did something the goal may need */
 void fe_text_bar(app *a, int x, int y, uint32_t c, const char *fmt, ...);   /* the bars' font */
 void fe_set_status(app *a, const char *fmt, ...);
 int  fe_wait(app *a);

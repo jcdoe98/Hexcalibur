@@ -25,7 +25,7 @@ this file lists what is still open.
 ## World (ARAGON)
 
 ## Tutorial: beginner missions (user's plan, 2026-12-21)
-- [ ] Mission 1, running a city: Aladda's City menu (Develop, Conscript, Tax), building an army
+- [x] (2026-12-22) Mission 1, running a city: title "Tutorial"; lessons once per screen; goal: conscript, make a unit, camp
 - [ ] Mission 2, field battle: battle-map basics against a weak army
 - [ ] Mission 3, taking a city: attack a defended city (cover, holding the centre for VP, turn limit)
 - Steps and text are the user's to write.

@@ -7,7 +7,7 @@ LDLIBS  += -lm
 CORE = src/data.c src/exedata.c src/text.c src/state.c src/script.c src/month.c src/army.c src/units.c src/battle.c src/world.c src/pics.c src/render.c src/sound.c
 OBJS = $(CORE:.c=.o)
 
-FE = frontend/fe.c frontend/gfx.c frontend/battle_ui.c frontend/units_ui.c frontend/modern.c
+FE = frontend/fe.c frontend/gfx.c frontend/battle_ui.c frontend/units_ui.c frontend/tutorial.c frontend/modern.c
 FE_H = frontend/fe.h frontend/fe_internal.h frontend/gfx.h frontend/font8x16.h include/soa.h
 
 all: libsoa.a soa_cli soa_headless

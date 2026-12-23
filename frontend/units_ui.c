@@ -182,6 +182,7 @@ static void make_unit(app *a)
     int t = 0;
     err = soa_unit_make(s, a->d, g_cls, n, name, 1, &cost, &t);
     if (err) { say(a, "MAKE", err); return; }
+    tut_event(a, TUT_EV_MAKE);
     int ra = soa_ruler_army(s);
     if (ra >= 0) g_view.sel = s->f.army[ra].count - 1;   /* show the new unit while equipping */
     equip(a, t);
@@ -409,6 +410,7 @@ void fe_army_screen(app *a, int ai)
     g_view.old_bg = a->bg;
     g_view.old_ctx = a->bg_ctx;
     a->bg = army_bg;
+    tut_lesson(a, TUT_ARMY);
     army_loop(a, ai);
     a->bg = g_view.old_bg;
     a->bg_ctx = g_view.old_ctx;

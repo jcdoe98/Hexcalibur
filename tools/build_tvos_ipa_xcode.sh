@@ -12,7 +12,7 @@ W=$ROOT/build-tvos-xcode
 [ -f "$GAME/SWORD.EXE" ] || { echo "no SWORD.EXE in $GAME" >&2; exit 1; }
 rm -rf "$W"; mkdir -p "$W/obj"
 RES=$(clang -print-resource-dir)
-for f in "$ROOT"/src/*.c "$ROOT"/frontend/fe.c "$ROOT"/frontend/battle_ui.c "$ROOT"/frontend/units_ui.c \
+for f in "$ROOT"/src/*.c "$ROOT"/frontend/fe.c "$ROOT"/frontend/battle_ui.c "$ROOT"/frontend/units_ui.c "$ROOT"/frontend/tutorial.c \
          "$ROOT"/frontend/modern.c "$ROOT"/frontend/gfx.c "$ROOT"/frontend/plat_tvos.c; do
     clang --target=arm64-apple-tvos13.0 -std=c99 -O2 -nostdinc -isystem "$RES/include" \
           -isystem "$ROOT/platform/apple/darwin/include" -I"$ROOT/include" -I"$ROOT/src" -I"$ROOT/frontend" \

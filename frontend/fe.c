@@ -611,6 +611,7 @@ static void draw_world(app *a)
     draw_world_classic(a);
     gfx_fill(g, 0, BAR_Y, FE_W, FE_H - BAR_Y, 0x2a3048);
     if (a->status[0]) fe_text_bar(a, 6, BAR_Y + 2, C_HI, "%s", a->status);
+    else if (!a->moving && tut_goal(a)) fe_text_bar(a, 6, BAR_Y + 2, C_HI, "%s", tut_goal(a));
     else fe_text_bar(a, 6, BAR_Y + 2, C_DIM, a->moving ? "Pick where to go.  OK: march   BACK: cancel"
                                                    : "OK: orders for this hex   MENU: game menu");
 }
@@ -628,6 +629,7 @@ static void save_path(app *a, char *out, size_t n, const char *ext)
 
 static int save_game(app *a)
 {
+    if (a->tutorial) return 0;                           /* a tutorial is never saved: the player's save stays */
     char hs[600], hr[600], ht[600], hi[600];
     save_path(a, hs, sizeof hs, ".HS");
     save_path(a, hr, sizeof hr, ".HR");
@@ -756,10 +758,12 @@ static void city_screen(app *a, int c)
         return;
     }
     int sel = 0;
+    tut_lesson(a, TUT_CITY);
     while (!a->quit) {
         sel = city_choose(a, c, sel);
         if (sel == 3) return;
         if (sel == 0) {
+            tut_lesson(a, TUT_DEVELOP);
             char lab[SOA_SECTORS][48];
             const char *opt[SOA_SECTORS];
             for (int sec = 0; sec < SOA_SECTORS; sec++) {
@@ -779,6 +783,7 @@ static void city_screen(app *a, int c)
             snprintf(q, sizeof q, "Spending %d to develop %s?", cost, soa_sector_name(sec));
             if (fe_confirm(a, "DEVELOP", q)) soa_develop_sector(s, c, sec);
         } else if (sel == 1) {
+            tut_lesson(a, TUT_CONSCRIPT);
             soa_conscript_quote qt;
             soa_conscript_info(s, c, &qt);
             if (qt.max < 1) { fe_message(a, "CONSCRIPT", "No one to conscript."); continue; }
@@ -791,8 +796,9 @@ static void city_screen(app *a, int c)
             if (r < 0) { fe_message(a, "CONSCRIPT", "%s", r == SOA_CERR_FUNDS ? "You cannot afford that many." : soa_city_error_text(r)); continue; }
             char q[96];
             snprintf(q, sizeof q, "Conscript %d for %.0f GP?", n, cost);
-            if (fe_confirm(a, "CONSCRIPT", q)) soa_conscript(s, c, n);
+            if (fe_confirm(a, "CONSCRIPT", q) && soa_conscript(s, c, n) >= 0) tut_event(a, TUT_EV_CONSCRIPT);
         } else if (sel == 2) {
+            tut_lesson(a, TUT_TAX);
             int v = fe_ask_number(a, "TAX", "Tax rate, 0 to 80 percent", 0, 80, 1, 5, s->v10[ROW_TAX][c], tax_info);
             if (v >= 0) soa_set_tax(s, c, v);
         }
@@ -871,13 +877,15 @@ static void move_mode(app *a, int ai)
 
 static void end_month(app *a)
 {
+    tut_lesson(a, TUT_END);
     a->nmsg = 0;
     soa_end_month(a->s, a->d, &a->io);
     char t[40];
     snprintf(t, sizeof t, "%s %d", soa_month_name(a->s->month), a->s->year + SOA_YEAR_BASE);
     if (a->nmsg == 0) fe_queue_line(a, "A quiet month.");
     fe_show_queue(a, t);
-    if (save_game(a)) fe_set_status(a, "Could not save the game.");
+    if (a->tutorial) ;                                   /* not saved */
+    else if (save_game(a)) fe_set_status(a, "Could not save the game.");
     else fe_set_status(a, "Saved.");
     if (a->s->game_over || a->s->f.types[1][TY_MEN] <= 0) fe_message(a, "THE END", "The reign of %s is over.", a->s->player_name);
 }
@@ -902,10 +910,11 @@ static void hex_orders(app *a)
         else move_mode(a, h.army);
         break;
     case A_CAMP:
+        tut_lesson(a, TUT_CAMP);
         if (fe_confirm(a, "CAMP", "Camp here? No more moves this month; next month half moves and half losses.")) {
             int r = soa_world_camp(s, h.army);
             if (r < 0) { fe_set_status(a, "Not Enough Movement Remaining."); fe_chirp(a); }
-            else fe_set_status(a, "The army makes camp.");
+            else { fe_set_status(a, "The army makes camp."); tut_event(a, TUT_EV_CAMP); }
         }
         break;
     case A_ARMY: fe_army_screen(a, h.army); break;
@@ -1009,7 +1018,7 @@ static int game_menu(app *a)
             cursor_to(a, s->v10[ROW_10][c] / 100, s->v10[ROW_10][c] % 100);
             city_screen(a, c);
         }
-    } else if (k == 3) fe_set_status(a, save_game(a) ? "Could not save the game." : "Saved.");
+    } else if (k == 3) fe_set_status(a, a->tutorial ? "The tutorial is not saved." : save_game(a) ? "Could not save the game." : "Saved.");
     else if (k == 4) { if (fe_confirm(a, "QUIT", "Leave this game? (The last save stays.)")) return 1; }
     return 0;
 }
@@ -1020,7 +1029,8 @@ static void play(app *a)
     int ai = soa_ruler_army(a->s);
     if (ai >= 0) cursor_to(a, a->s->f.army[ai].x, a->s->f.army[ai].y);
     else cursor_to(a, a->s->party[2], a->s->party[3]);
-    while (!a->quit) {
+    if (a->tutorial) { draw_world(a); fe_present(a); tut_lesson(a, TUT_MAP); }
+    while (!a->quit && !a->tut_done) {
         draw_world(a);
         fe_present(a);
         int k = fe_map_wait(a);
@@ -1034,6 +1044,7 @@ static void play(app *a)
         else if (k == FE_MENU || k == FE_BACK) { if (game_menu(a)) break; }
     }
     a->in_game = 0;
+    a->tutorial = a->tut_done = 0;
 }
 
 /* ---- title and new game ---- */
@@ -1113,14 +1124,22 @@ int fe_run(const fe_platform *p)
     rest(a, 4 * 0.85);
     fe_chirp(a);                                /* TitleDone [0CFE] */
     while (!a->quit) {
-        const char *opt[3];
-        int act[3], n = 0;
+        const char *opt[4];
+        int act[4], n = 0;
         if (save_exists(a)) { opt[n] = "Continue"; act[n++] = 0; }
         opt[n] = "New Game"; act[n++] = 1;
+        opt[n] = "Tutorial"; act[n++] = 3;
         opt[n] = "Quit"; act[n++] = 2;
         int k = fe_choose_simple(a, "", opt, n, 0);
         if (k < 0) continue;
         if (act[k] == 2) break;
+        if (act[k] == 3) {                     /* Mission 1: a fresh, unsaved game as a warrior, easy */
+            soa_setup setup = { "Heir", 1, 1, 6, 1, a->p->seed };
+            if (soa_new_game(a->s, a->d, &setup, err, sizeof err)) { fe_message(a, "ERROR", "%s", err); continue; }
+            a->tutorial = 1; a->tut_step = 0; a->tut_done = 0; a->tut_seen = 0;
+            play(a);
+            continue;
+        }
         if (act[k] == 0) {
             if (load_game(a, err, sizeof err)) { fe_message(a, "ERROR", "Couldn't load the save: %s", err); continue; }
             play(a);
