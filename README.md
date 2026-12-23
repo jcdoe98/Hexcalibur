@@ -117,7 +117,9 @@ The core reads **your own original game files** at runtime and contains no game 
   - clouds gather over mountains and mountain tops, and heavily over open ocean (water 24+ px from land)
   - battles in Modern mode: the same look on the battle map; one modern figure per stack in its side's colour
     (the original's red / green / magenta / cyan), outlined blue for friends, red for foes
-- Fonts: Cinzel (SIL OFL, baked by tools/bake_ui_fonts.py into frontend/font_ui.h) for all text; tables keep
+- Text layer: text is drawn at 3x (1920 x 1080) on its own layer over the 640 x 360 frame, scaled smoothly,
+  so it is not blocky; the frame keeps sharp pixels (fe.h present_text; SDL, tvOS, headless shots at 1080p)
+- Fonts: Cinzel (SIL OFL, baked by tools/bake_ui_fonts.py into frontend/font_ui.h at 1x and 3x) for all text; tables keep
   their columns (cells placed on the old 8 px grid, numbers right-aligned); Cinzel has no lowercase (small caps)
 - Tutorial (title menu): Mission 1, running a city (frontend/tutorial.c): a fresh unsaved game (warrior "Heir",
   easy/easy, standard units); a lesson box the first time each screen is reached; goal on the bottom bar:

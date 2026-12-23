@@ -7,7 +7,8 @@
  *   Play/Pause = the game menu. Game controllers send the same presses (A, B, d-pad).
  *   A held direction repeats (after 0.3 s, then 10 a second) until it is released.
  *   The TV button still leaves the app.
- * Frames go to a CALayer, scaled to the screen with sharp pixels. Sound goes through an
+ * Frames go to a CALayer, scaled to the screen with sharp pixels; the text layer (3x) goes to a
+ * sublayer over it, scaled smoothly. Sound goes through an
  * AudioQueue. The game files are the "game" folder in the app; saves go to
  * Library/Caches (tvOS may clear it when space runs short).
  */
@@ -218,7 +219,7 @@ static void swiped(id self, SEL cmd, id rec)
 
 /* ---------------- video ---------------- */
 
-static id g_layer;
+static id g_layer, g_tlayer;                             /* the frame (sharp pixels); the text over it (smooth) */
 static CGColorSpaceRef g_rgb;
 
 static void free_frame(void *info, const void *data, size_t size) { (void)info; (void)size; free((void *)data); }
@@ -245,6 +246,55 @@ static void tv_present(void *ctx, const uint32_t *px, int w, int h)
     CGImageRef img = CGImageCreate((size_t)w, (size_t)h, 8, 32, (size_t)w * 4, g_rgb, (2u << 12) | 6u, p, NULL, false, 0);
     CGDataProviderRelease(p);
     if (img) dispatch_async_f(&_dispatch_main_q, img, show_frame);
+}
+
+/* a frame and its 3x text layer, shown together */
+typedef struct { CGImageRef frame, text; } frame_pair;
+
+static void show_pair(void *v)                           /* on the main thread */
+{
+    frame_pair *fp = v;
+    id tx = C("CATransaction");
+    M(tx, "begin");
+    MB(tx, "setDisableActions:", true);
+    M1(g_layer, "setContents:", fp->frame);
+    M1(g_tlayer, "setContents:", fp->text);
+    M(tx, "commit");
+    CGImageRelease(fp->frame);
+    CGImageRelease(fp->text);
+    free(fp);
+}
+
+static CGImageRef image_of(void *data, int w, int h, unsigned info)
+{
+    size_t bytes = (size_t)w * (size_t)h * 4;
+    CGDataProviderRef p = CGDataProviderCreateWithData(NULL, data, bytes, free_frame);
+    CGImageRef img = CGImageCreate((size_t)w, (size_t)h, 8, 32, (size_t)w * 4, g_rgb, info, p, NULL, false, 0);
+    CGDataProviderRelease(p);
+    return img;
+}
+
+static void tv_present_text(void *ctx, const uint32_t *px, int w, int h, const uint32_t *text, int tw, int th)
+{
+    (void)ctx;
+    uint32_t *f = malloc((size_t)w * h * 4), *t = malloc((size_t)tw * th * 4);
+    if (!f || !t) { free(f); free(t); return; }
+    memcpy(f, px, (size_t)w * h * 4);
+    for (size_t i = 0; i < (size_t)tw * th; i++) {      /* straight alpha -> premultiplied, as Core Graphics wants */
+        uint32_t c = text[i], a = c >> 24;
+        t[i] = a ? a << 24 | ((c >> 16 & 255) * a / 255) << 16 | ((c >> 8 & 255) * a / 255) << 8 | (c & 255) * a / 255 : 0;
+    }
+    frame_pair *fp = malloc(sizeof *fp);
+    if (!fp) { free(f); free(t); return; }
+    fp->frame = image_of(f, w, h, (2u << 12) | 6u);      /* XRGB, alpha skipped first */
+    fp->text = image_of(t, tw, th, (2u << 12) | 2u);     /* ARGB, premultiplied first */
+    if (!fp->frame || !fp->text) {
+        if (fp->frame) CGImageRelease(fp->frame);
+        if (fp->text) CGImageRelease(fp->text);
+        free(fp);
+        return;
+    }
+    dispatch_async_f(&_dispatch_main_q, fp, show_pair);
 }
 
 /* ---------------- sound: 22050 Hz mono from a ring the game thread fills ---------------- */
@@ -345,6 +395,7 @@ static void *game_thread(void *arg)
     p.wait_input = tv_wait;
     p.wait_timeout = tv_wait_timeout;
     p.present = tv_present;
+    p.present_text = tv_present_text;
     p.text_input = NULL;                                 /* the on-screen keyboard */
     p.game_dir = g_game_dir;
     p.save_dir = g_save_dir;
@@ -373,6 +424,10 @@ static bool did_finish(id self, SEL cmd, id app, id opts)
     g_layer = M(view, "layer");
     M1(g_layer, "setMagnificationFilter:", kCAFilterNearest);
     M1(g_layer, "setContentsGravity:", kCAGravityResizeAspect);
+    g_tlayer = M(C("CALayer"), "layer");                 /* the text: same place, smooth scaling */
+    MR(g_tlayer, "setFrame:", screen);
+    M1(g_tlayer, "setContentsGravity:", kCAGravityResizeAspect);
+    M1(g_layer, "addSublayer:", g_tlayer);
     static const long dirs[4] = { 1, 2, 4, 8 };
     for (int i = 0; i < 4; i++) {
         id rec = M2(M(C("UISwipeGestureRecognizer"), "alloc"), "initWithTarget:action:", g_vc, S("swiped:"));

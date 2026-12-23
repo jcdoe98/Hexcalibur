@@ -5,17 +5,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* drawing into the frame covers the text there */
+static void text_clear(gfx *g, int x0, int y0, int x1, int y1)
+{
+    if (!g->tx || x1 <= x0) return;
+    int tw = g->w * GFX_TS;
+    for (int j = y0 * GFX_TS; j < y1 * GFX_TS; j++) memset(&g->tx[j * tw + x0 * GFX_TS], 0, (size_t)(x1 - x0) * GFX_TS * 4);
+}
+
 void gfx_fill(gfx *g, int x, int y, int w, int h, uint32_t c)
 {
     int x0 = x < g->cx0 ? g->cx0 : x, y0 = y < g->cy0 ? g->cy0 : y;
     int x1 = x + w > g->cx1 ? g->cx1 : x + w, y1 = y + h > g->cy1 ? g->cy1 : y + h;
     for (int j = y0; j < y1; j++)
         for (int i = x0; i < x1; i++) g->px[j * g->w + i] = c;
+    if (y1 > y0) text_clear(g, x0, y0, x1, y1);
 }
 
 void gfx_pset(gfx *g, int x, int y, uint32_t c)
 {
-    if (x >= g->cx0 && y >= g->cy0 && x < g->cx1 && y < g->cy1) g->px[y * g->w + x] = c;
+    if (x >= g->cx0 && y >= g->cy0 && x < g->cx1 && y < g->cy1) { g->px[y * g->w + x] = c; text_clear(g, x, y, x + 1, y + 1); }
 }
 
 void gfx_box(gfx *g, int x, int y, int w, int h, uint32_t c)
@@ -68,12 +77,6 @@ void gfx_clip(gfx *g, int x, int y, int w, int h)
 
 void gfx_noclip(gfx *g) { g->cx0 = 0; g->cy0 = 0; g->cx1 = g->w; g->cy1 = g->h; }
 
-static void ui_font(int font, const unsigned char **w, const unsigned char (**off)[2], const unsigned char **px)
-{
-    if (font == GFX_BAR) { *w = ui_bar_w; *off = ui_bar_off; *px = ui_bar_px; }
-    else { *w = ui_menu_w; *off = ui_menu_off; *px = ui_menu_px; }
-}
-
 /* Text in the UI font, laid out on the old font's 8 px grid so tables keep their columns: the
    string splits into cells at runs of two or more spaces (single spaces stay inside a cell), each
    cell starts where it did in the old font, and a cell that is a number (digits, sign, %, .)
@@ -98,37 +101,63 @@ void gfx_text(gfx *g, int x, int y, const char *s, uint32_t c)
     }
 }
 
+/* measured in frame pixels from the 3x face (rounded up), so layout matches what is drawn */
 int gfx_text_ui_width(const char *s, int font)
 {
-    const unsigned char *w, (*off)[2], *px;
-    ui_font(font, &w, &off, &px);
+    (void)font;
     int n = 0;
     for (; *s; s++) {
         unsigned ch = (unsigned char)*s;
         if (ch < 32 || ch > 126) ch = '?';
-        n += w[ch - 32];
+        n += ui_menu3_w[ch - 32];
     }
-    return n;
+    return (n + GFX_TS - 1) / GFX_TS;
+}
+
+static uint32_t blend(uint32_t b, uint32_t c, int al)
+{
+    unsigned R = ((c >> 16 & 255) * al + (b >> 16 & 255) * (255 - al)) / 255;
+    unsigned G = ((c >> 8 & 255) * al + (b >> 8 & 255) * (255 - al)) / 255;
+    unsigned B = ((c & 255) * al + (b & 255) * (255 - al)) / 255;
+    return R << 16 | G << 8 | B;
 }
 
 void gfx_text_ui(gfx *g, int x, int y, const char *s, uint32_t c, int font)
 {
-    const unsigned char *w, (*off)[2], *px;
-    ui_font(font, &w, &off, &px);
+    (void)font;
+    c &= 0xffffff;
+    if (!g->tx) {                                        /* no text layer: the 1x face into the frame */
+        for (; *s; s++) {
+            unsigned ch = (unsigned char)*s;
+            if (ch < 32 || ch > 126) ch = '?';
+            int gw = ui_menu_w[ch - 32], o = ui_menu_off[ch - 32];
+            for (int r = 0; r < 16; r++)
+                for (int i = 0; i < gw; i++) {
+                    int al = ui_menu_px[o + r * gw + i], X = x + i, Y = y + r;
+                    if (!al || X < g->cx0 || Y < g->cy0 || X >= g->cx1 || Y >= g->cy1) continue;
+                    g->px[Y * g->w + X] = blend(g->px[Y * g->w + X], c, al);
+                }
+            x += gw;
+        }
+        return;
+    }
+    int tw = g->w * GFX_TS, X0 = x * GFX_TS, Y0 = y * GFX_TS;
+    int cx0 = g->cx0 * GFX_TS, cy0 = g->cy0 * GFX_TS, cx1 = g->cx1 * GFX_TS, cy1 = g->cy1 * GFX_TS;
     for (; *s; s++) {
         unsigned ch = (unsigned char)*s;
         if (ch < 32 || ch > 126) ch = '?';
-        int gw = w[ch - 32], o = off[ch - 32][0] | off[ch - 32][1] << 8;
-        for (int r = 0; r < 16; r++)
+        int gw = ui_menu3_w[ch - 32], o = ui_menu3_off[ch - 32];
+        for (int r = 0; r < 16 * GFX_TS; r++)
             for (int i = 0; i < gw; i++) {
-                int al = px[o + r * gw + i], X = x + i, Y = y + r;
-                if (!al || X < g->cx0 || Y < g->cy0 || X >= g->cx1 || Y >= g->cy1) continue;
-                uint32_t b = g->px[Y * g->w + X];
-                unsigned R = ((c >> 16 & 255) * al + (b >> 16 & 255) * (255 - al)) / 255;
-                unsigned G = ((c >> 8 & 255) * al + (b >> 8 & 255) * (255 - al)) / 255;
-                unsigned B = ((c & 255) * al + (b & 255) * (255 - al)) / 255;
-                g->px[Y * g->w + X] = R << 16 | G << 8 | B;
+                int al = ui_menu3_px[o + r * gw + i], X = X0 + i, Y = Y0 + r;
+                if (!al || X < cx0 || Y < cy0 || X >= cx1 || Y >= cy1) continue;
+                uint32_t *t = &g->tx[Y * tw + X];
+                int ta = (int)(*t >> 24);
+                if (!ta) { *t = (uint32_t)al << 24 | c; continue; }      /* over clear: the glyph as it is */
+                int na = al + ta * (255 - al) / 255;                     /* over other text: 'over' */
+                uint32_t col = blend(*t & 0xffffff, c, na ? al * 255 / na : 0);
+                *t = (uint32_t)na << 24 | col;
             }
-        x += gw;
+        X0 += gw;
     }
 }

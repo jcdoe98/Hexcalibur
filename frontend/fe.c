@@ -16,7 +16,12 @@ static soa_state g_state;
 static app g_app;
 
 /* ---- platform ---- */
-void fe_present(app *a) { a->p->present(a->p->ctx, a->fb, FE_W, FE_H); }
+static uint32_t g_text[FE_W * GFX_TS * FE_H * GFX_TS];   /* the text layer (gfx.h) */
+void fe_present(app *a)
+{
+    if (a->p->present_text) a->p->present_text(a->p->ctx, a->fb, FE_W, FE_H, g_text, FE_W * GFX_TS, FE_H * GFX_TS);
+    else a->p->present(a->p->ctx, a->fb, FE_W, FE_H);
+}
 
 int fe_wait(app *a)
 {
@@ -1096,6 +1101,7 @@ int fe_run(const fe_platform *p)
     a->p = p;
     a->s = &g_state;
     a->g.px = a->fb; a->g.w = FE_W; a->g.h = FE_H;
+    a->g.tx = p->present_text ? g_text : NULL;
     gfx_noclip(&a->g);
     a->io.user = a;
     a->io.text = on_text; a->io.chronicle = on_chronicle; a->io.menu = on_menu;

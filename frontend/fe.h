@@ -2,7 +2,7 @@
  * Sword of Aragon front end: screens, menus and map drawing on top of the core (soa.h).
  *
  * Everything is drawn in software into a 640 x 360 XRGB8888 frame (it scales to 1080p by
- * exactly 3). A platform layer (plat_sdl2.c for desktop and tvOS, plat_headless.c for
+ * exactly 3, sharp pixels); text goes to a 1920 x 1080 layer shown over it, scaled smoothly. A platform layer (plat_sdl2.c for desktop and tvOS, plat_headless.c for
  * tests) shows the frame and turns keys, controller buttons or the Siri Remote into the
  * seven actions below. The front end runs its own loop and calls the platform when it needs
  * the next action, so script menus raised in the middle of the core's work just open a
@@ -44,6 +44,10 @@ typedef struct fe_platform {
     /* as wait_input, but give up after ms milliseconds and return FE_NONE (for the modern
        map's moving water). May be NULL: then nothing animates. */
     int  (*wait_timeout)(void *ctx, int ms);
+    /* show a finished frame with its text layer: text is tw x th (3x the frame), ARGB with straight
+       alpha, drawn over the frame scaled to the screen smoothly (the frame keeps sharp pixels).
+       May be NULL: then the text is drawn into the frame and present is used. */
+    void (*present_text)(void *ctx, const uint32_t *pixels, int w, int h, const uint32_t *text, int tw, int th);
 } fe_platform;
 
 /* Run the game until the player quits. Returns 0, or 1 if the game files can't be loaded

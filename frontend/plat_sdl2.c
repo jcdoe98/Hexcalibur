@@ -19,6 +19,8 @@ typedef struct sdlp {
     SDL_Window *win;
     SDL_Renderer *ren;
     SDL_Texture *tex;
+    SDL_Texture *text;                  /* the text layer, 3x, smooth scaling, blended over tex */
+    int has_text;
     SDL_GameController *pads[8];
     SDL_AudioDeviceID audio;
 } sdlp;
@@ -41,6 +43,7 @@ static void redraw(sdlp *p)
 {
     SDL_RenderClear(p->ren);
     SDL_RenderCopy(p->ren, p->tex, NULL, NULL);
+    if (p->has_text) SDL_RenderCopy(p->ren, p->text, NULL, NULL);
     SDL_RenderPresent(p->ren);
 }
 
@@ -100,6 +103,17 @@ static void sdl_present(void *ctx, const uint32_t *px, int w, int h)
     sdlp *p = ctx;
     SDL_UpdateTexture(p->tex, NULL, px, w * (int)sizeof(uint32_t));
     (void)h;
+    p->has_text = 0;
+    redraw(p);
+}
+
+static void sdl_present_text(void *ctx, const uint32_t *px, int w, int h, const uint32_t *text, int tw, int th)
+{
+    sdlp *p = ctx;
+    SDL_UpdateTexture(p->tex, NULL, px, w * (int)sizeof(uint32_t));
+    SDL_UpdateTexture(p->text, NULL, text, tw * (int)sizeof(uint32_t));
+    (void)h; (void)th;
+    p->has_text = 1;
     redraw(p);
 }
 
@@ -129,6 +143,10 @@ int main(int argc, char **argv)
     SDL_RenderSetLogicalSize(p.ren, FE_W, FE_H);
     SDL_RenderSetIntegerScale(p.ren, SDL_TRUE);
     p.tex = SDL_CreateTexture(p.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, FE_W, FE_H);
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");    /* the text layer scales smoothly */
+    p.text = SDL_CreateTexture(p.ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, FE_W * 3, FE_H * 3);
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+    if (p.text) SDL_SetTextureBlendMode(p.text, SDL_BLENDMODE_BLEND);
     for (int i = 0; i < SDL_NumJoysticks(); i++) open_pad(&p, i);
     SDL_AudioSpec want, have;           /* the PC speaker: square waves, mono */
     SDL_zero(want);
@@ -144,7 +162,9 @@ int main(int argc, char **argv)
     char *pref = SDL_GetPrefPath("SoAPort", "SwordOfAragon");
     if (pref) { snprintf(save, sizeof save, "%s", pref); SDL_free(pref); }
 
-    fe_platform plat = { &p, sdl_wait, sdl_present, NULL, game, save, (unsigned long)time(NULL), sdl_audio, NULL, sdl_wait_timeout };
+    fe_platform plat = { &p, sdl_wait, sdl_present, NULL, game, save, (unsigned long)time(NULL), sdl_audio, NULL, sdl_wait_timeout,
+                           NULL };
+    if (p.text) plat.present_text = sdl_present_text;
     int r = fe_run(&plat);
 
     for (int i = 0; i < 8; i++) if (p.pads[i]) SDL_GameControllerClose(p.pads[i]);
