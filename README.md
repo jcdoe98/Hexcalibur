@@ -113,7 +113,12 @@ The core reads **your own original game files** at runtime and contains no game 
   - effects (game menu: Effects: Light / Full): Light = clouds, motes, soft light shafts, light tilt-shift
     (0.45) and vignette (0.15); Full adds haze, bloom, full tilt-shift and stronger vignette (0.38)
   - rough and hill ground: tex_earth = art repo desc33/tex_earth2_t4.png (reddish arid dirt; hills 22% darker)
-  - mud cells: tex_mud only (the drawn mud spots removed); brush (features 27, 28) drawn 1.5x
+  - mud cells: tex_mud only (the drawn mud spots removed)
+  - brush (features 27, 28): art take D (desc33/feature_27_t23, feature_28_t23; base strip cut at row 11, a black
+    top outline where the top was cut off), drawn at its exact art size (never enlarged by a fraction: that doubled
+    outline columns), bottom-centred in the 1.5x box
+  - small hills (features 21, 22): two low hills each, take B (desc33/feature_21_t21, feature_22_t21; base strip cut
+    at row 11, art repo cut_base.py); 22 is drawn now too
   - hills and mountains (features 23-26): green pixels recoloured to the picture's own red
     (art repo degreen_hills.py; originals in desc33/picks/before_degreen)
   - clouds gather over mountains and mountain tops, and heavily over open ocean (water 24+ px from land)

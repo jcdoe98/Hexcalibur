@@ -224,7 +224,7 @@ static void load_art(const app *a)
     loaded = 1;
     /* everything but the cities (1-20) and the bank pieces (33-44); the tree crown has its trunk */
     static const int wanted[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-                                  21, 23, 24, 25, 26, 27, 28, 29, 31, 32 };   /* cities 1-20 without their name plate */
+                                  21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 32 };   /* cities 1-20 without their name plate */
     char path[1200];
     for (int k = 0; k < (int)(sizeof wanted / sizeof *wanted); k++) {
         snprintf(path, sizeof path, "%s/modern/feature_%02d.pam", a->p->game_dir, wanted[k]);
@@ -262,8 +262,11 @@ static void sprite(const app *a, uint32_t *out, int n, int x, int y, uint32_t ha
        bottom-centred: the original's composition */
     int city = n <= 20, bw = (x1 - x0) * 2, bh = (y1 - y0) * 2 - (city ? 24 : 0);
     int X0 = (x + x0) * 2, Y0 = (y + y0) * 2 + (city && !plate_below(n) ? 24 : 0);
-    if (n == 27 || n == 28) {                            /* brush (bush, shrub): 1.5x, still bottom-centred */
-        int nw = bw * 3 / 2, nh = bh * 3 / 2;
+#ifndef BRUSH_K10
+#define BRUSH_K10 15                                     /* brush size, tenths of the original box */
+#endif
+    if ((n == 27 || n == 28) && BRUSH_K10 != 10) {      /* brush (bush, shrub): BRUSH_K10 / 10, still bottom-centred */
+        int nw = bw * BRUSH_K10 / 10, nh = bh * BRUSH_K10 / 10;
         X0 -= (nw - bw) / 2; Y0 -= nh - bh; bw = nw; bh = nh;
     }
     if (bw < 1 || bh < 1) return;
@@ -274,6 +277,7 @@ static void sprite(const app *a, uint32_t *out, int n, int x, int y, uint32_t ha
     if (ax1 < 0) return;
     int aw = ax1 - ax0 + 1, ah = ay1 - ay0 + 1;
     double k = bw / (double)aw < bh / (double)ah ? bw / (double)aw : bh / (double)ah;
+    if ((n == 27 || n == 28) && k > 1) k = 1;           /* brush: never enlarged by a fraction (it doubles outline pixels) */
     int w = (int)(aw * k + 0.5), h = (int)(ah * k + 0.5);
     if (w < 1) w = 1;
     if (h < 1) h = 1;
