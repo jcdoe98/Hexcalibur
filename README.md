@@ -111,7 +111,10 @@ The core reads **your own original game files** at runtime and contains no game 
   - effects (game menu: Effects: Light / Full): Light = clouds, motes, soft light shafts, light tilt-shift
     (0.45) and vignette (0.15); Full adds haze, bloom, full tilt-shift and stronger vignette (0.38)
   - rough and hill ground: tex_earth = art repo desc33/tex_earth2_t4.png (reddish arid dirt; hills 22% darker)
-  - clouds gather over mountains and mountain tops (world map and battles)
+  - mud cells: tex_mud only (the drawn mud spots removed); brush (features 27, 28) drawn 1.5x
+  - hills and mountains (features 23-26): green pixels recoloured to the picture's own red
+    (art repo degreen_hills.py; originals in desc33/picks/before_degreen)
+  - clouds gather over mountains and mountain tops, and heavily over open ocean (water 24+ px from land)
   - battles in Modern mode: the same look on the battle map; one modern figure per stack in its side's colour
     (the original's red / green / magenta / cyan), outlined blue for friends, red for foes
 - Fonts: Cinzel (SIL OFL, baked by tools/bake_ui_fonts.py into frontend/font_ui.h) for all text; tables keep

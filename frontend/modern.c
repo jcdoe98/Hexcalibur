@@ -262,6 +262,10 @@ static void sprite(const app *a, uint32_t *out, int n, int x, int y, uint32_t ha
        bottom-centred: the original's composition */
     int city = n <= 20, bw = (x1 - x0) * 2, bh = (y1 - y0) * 2 - (city ? 24 : 0);
     int X0 = (x + x0) * 2, Y0 = (y + y0) * 2 + (city && !plate_below(n) ? 24 : 0);
+    if (n == 27 || n == 28) {                            /* brush (bush, shrub): 1.5x, still bottom-centred */
+        int nw = bw * 3 / 2, nh = bh * 3 / 2;
+        X0 -= (nw - bw) / 2; Y0 -= nh - bh; bw = nw; bh = nh;
+    }
     if (bw < 1 || bh < 1) return;
     int ax0 = src->w, ay0 = src->h, ax1 = -1, ay1 = -1;  /* the art's visible part, without its empty margins */
     for (int j = 0; j < src->h; j++)
@@ -538,7 +542,7 @@ static const fx_preset *fx = &FX_LIGHT;
    density from noise in map coordinates, worked out at quarter size and smoothed up;
    the wind moves them with the water clock (a->anim) */
 enum { CQW = MODERN_W / 4 + 2, CQH = MODERN_H / 4 + 2 };
-static float mtng[CQW * CQH];                           /* how mountainous the ground is around each cloud sample, 0-1 */
+static float mtng[CQW * CQH], ocng[CQW * CQH];          /* how much mountain / open ocean is around each cloud sample, 0-1 */
 
 static void clouds(uint32_t *out, int sx, int sy, int anim)
 {
@@ -550,7 +554,7 @@ static void clouds(uint32_t *out, int sx, int sy, int anim)
             double wx = sx * 64 + i * 4 - drift, wy = sy * 64 + j * 4 - drift * 0.35;
             double n = fbm(wx / 230.0 + 31.7, wy / 230.0 + 11.3);
             double m = fbm((wx + 46) / 230.0 + 31.7, (wy + 70) / 230.0 + 11.3);   /* the cloud that shades here */
-            double lo = 0.56 - 0.2 * mtng[j * QW + i];        /* more cloud over the mountains */
+            double lo = 0.56 - 0.2 * mtng[j * QW + i] - 0.4 * ocng[j * QW + i];   /* more cloud over mountains, heavy over open ocean */
             double c = (n - lo) / 0.16, h = (m - lo) / 0.16;
             cd[j * QW + i] = (float)(c < 0 ? 0 : c > 1 ? 1 : c * c * (3 - 2 * c));
             sd[j * QW + i] = (float)(h < 0 ? 0 : h > 1 ? 1 : h * h * (3 - 2 * h));
@@ -690,7 +694,7 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
     load_art(a);
     fx = fx_presets[a->fx_full ? 1 : 0];                 /* the game menu's Effects: Light / Full */
     static unsigned char wm[MODERN_W * MODERN_H], grid[MODERN_W * MODERN_H], fogm[MODERN_W * MODERN_H], topm[MODERN_W * MODERN_H];
-    static unsigned char mtm[MODERN_W * MODERN_H];       /* mountain and summit ground, for the clouds */   /* water (1) / land (2); cell edges */
+    static unsigned char mtm[MODERN_W * MODERN_H];       /* mountain, summit and deep-ocean ground, for the clouds */   /* water (1) / land (2); cell edges */
     static short dist[MODERN_W * MODERN_H];
     static uint32_t cache[MODERN_W * MODERN_H];          /* the ground with the still sea, kept for water ticks */
     static float phase[MODERN_W * MODERN_H], falpha[MODERN_W * MODERN_H];
@@ -800,19 +804,25 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
             phase[i] = (float)(wy * 0.35 + wx * 0.08 + fbm(wx / 40.0, wy / 40.0) * 9.0);
         }
     memcpy(cache, out, sizeof cache);
-    {   /* how mountainous it is around each cloud sample: the share of mountain ground within ~40 px */
-        static int sat[(MODERN_W + 1) * (MODERN_H + 1)];
-        for (int y = 0; y <= MODERN_H; y++)
-            for (int x = 0; x <= MODERN_W; x++)
-                sat[y * (MODERN_W + 1) + x] = x == 0 || y == 0 ? 0 : mtm[(y - 1) * MODERN_W + x - 1] + sat[(y - 1) * (MODERN_W + 1) + x]
-                                              + sat[y * (MODERN_W + 1) + x - 1] - sat[(y - 1) * (MODERN_W + 1) + x - 1];
+    for (int i = 0; i < MODERN_W * MODERN_H; i++)       /* deep ocean (the full deep blue, 48+ px from land) gathers cloud too */
+        if (wm[i] == 1 && dist[i] / 2.0 >= 24) mtm[i] = 2;     /* open water, 24+ px from land */
+    {   /* the share of mountain ground (mtm 1) and of open ocean (mtm 2) within ~40 px of each cloud sample */
+        static int sat[2][(MODERN_W + 1) * (MODERN_H + 1)];
+        for (int k = 0; k < 2; k++)
+            for (int y = 0; y <= MODERN_H; y++)
+                for (int x = 0; x <= MODERN_W; x++)
+                    sat[k][y * (MODERN_W + 1) + x] = x == 0 || y == 0 ? 0 : (mtm[(y - 1) * MODERN_W + x - 1] == k + 1)
+                        + sat[k][(y - 1) * (MODERN_W + 1) + x] + sat[k][y * (MODERN_W + 1) + x - 1] - sat[k][(y - 1) * (MODERN_W + 1) + x - 1];
         for (int j = 0; j < CQH; j++)
             for (int i = 0; i < CQW; i++) {
                 int x0 = i * 4 - 40, y0 = j * 4 - 40, x1 = i * 4 + 40, y1 = j * 4 + 40;
                 x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > MODERN_W ? MODERN_W : x1; y1 = y1 > MODERN_H ? MODERN_H : y1;
                 int area = (x1 - x0) * (y1 - y0);
-                int n = sat[y1 * (MODERN_W + 1) + x1] - sat[y0 * (MODERN_W + 1) + x1] - sat[y1 * (MODERN_W + 1) + x0] + sat[y0 * (MODERN_W + 1) + x0];
-                mtng[j * CQW + i] = area > 0 ? (float)n / (float)area : 0;
+                for (int k = 0; k < 2; k++) {
+                    int *t = sat[k];
+                    int n = t[y1 * (MODERN_W + 1) + x1] - t[y0 * (MODERN_W + 1) + x1] - t[y1 * (MODERN_W + 1) + x0] + t[y0 * (MODERN_W + 1) + x0];
+                    (k ? ocng : mtng)[j * CQW + i] = area > 0 ? (float)n / (float)area : 0;
+                }
             }
     }
     {
@@ -906,29 +916,6 @@ static void render(app *a, uint32_t *out, int sx, int sy, const msrc *m)
         }
     }
     for (int i = 0; i < MODERN_W * MODERN_H; i++) if (lnov[i]) out[i] = lnov[i] & 0xffffff;   /* roads, rivers, walls */
-    for (int x = sx; x <= sx + 9 && x < m->w; x++)       /* mud: a simple wet patch on each of the original's spots */
-            for (int y = sy; y <= sy + 5 && y < m->h; y++) {
-                if (x < 0 || y < 0 || !explored(m, x, y)) continue;
-                for (int l = 1; l <= m->layers; l++) {
-                    int c = cellv(m, l, x, y);
-                    if (c <= 0 || (c >> 8 & 255) != 3) continue;
-                    int sp[12][2], n = soa_mud_spots(c, sp, 12);
-                    int ox = (x - sx) * 32, oy = (y - sy) * 32 - (x & 1) * 16;
-                    for (int k = 0; k < n; k++) {      /* the 8 x 3 spot at 2x: a 16 x 6 oval, dark, a lighter sheen top-left */
-                        int X = (ox + sp[k][0]) * 2, Y = (oy + sp[k][1]) * 2;
-                        for (int j = 0; j < 6; j++)
-                            for (int i = 0; i < 16; i++) {
-                                double u = (i - 7.5) / 8.0, v = (j - 2.5) / 3.0;
-                                if (u * u + v * v > 1.0) continue;
-                                int px = X + i, py = Y + j;
-                                if (px < 0 || py < 0 || px >= MODERN_W || py >= MODERN_H) continue;
-                                uint32_t col = u * u + v * v > 0.6 ? 0x2e1a0c : 0x452814;          /* rim, body */
-                                if (j == 1 && i >= 4 && i <= 7) col = 0x7a5434;                    /* sheen */
-                                out[py * MODERN_W + px] = col;
-                            }
-                    }
-                }
-            }
     for (int pass = 0; pass < 2; pass++)                 /* the pictures with art, where the original puts them; */
     for (int x = sx; x <= sx + 9 && x < m->w; x++)       /* the trees (29) in a second pass, on top of the rest */
         for (int y = sy; y <= sy + 5 && y < m->h; y++) {
