@@ -26,7 +26,7 @@ this file lists what is still open.
 
 ## Tutorial: beginner missions (user's plan, 2026-12-21)
 - [x] (2026-12-22) Mission 1, running a city: title "Tutorial"; lessons once per screen; goal: conscript, make a unit, camp
-- [ ] Mission 2, field battle: battle-map basics against a weak army
+- [x] (2026-12-22) Mission 2, field battle: goblins on HILLBRSH; steps move, fire, hand attack, end turn, win
 - [ ] Mission 3, taking a city: attack a defended city (cover, holding the centre for VP, turn limit)
 - Steps and text are the user's to write.
 

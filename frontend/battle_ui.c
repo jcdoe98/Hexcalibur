@@ -191,7 +191,8 @@ static void draw_classic_bar(bui *bu)
         soa_battle_unit(bu->b, ids[0], &u);
         fe_text_bar(bu->a, 6, BAR_Y + 2, C_TEXT, "%s%s  Hits %d/%d  Mv %d/%d  Mor %d", u.name, n > 1 ? " +" : "",
                 u.hits, u.max_hits, u.moves, u.max_moves, u.morale);
-    } else fe_text_bar(bu->a, 6, BAR_Y + 2, C_DIM, "Hex %d,%d  height %d   OK: orders  MENU: battle menu", bu->cx, bu->cy,
+    } else if (tut_goal(bu->a)) fe_text_bar(bu->a, 6, BAR_Y + 2, C_HI, "%s", tut_goal(bu->a));
+    else fe_text_bar(bu->a, 6, BAR_Y + 2, C_DIM, "Hex %d,%d  height %d   OK: orders  MENU: battle menu", bu->cx, bu->cy,
                    soa_battle_elevation(bu->b, bu->cx, bu->cy));
 }
 
@@ -400,6 +401,7 @@ static void unit_orders(bui *bu)
     opt[n] = "Cancel"; act[n++] = O_CANCEL;
     char title[40];
     snprintf(title, sizeof title, "%.20s%s", u0.name, bu->nsel > 1 ? " +" : "");
+    tut_lesson(bu->a, TUT_ORDERS);
     int k = fe_choose_simple(bu->a, title, opt, n, 0);
     if (k < 0) { bu->nsel = 0; return; }
     int x = 0, y = 0;
@@ -410,6 +412,7 @@ static void unit_orders(bui *bu)
         if (target_mode(bu, force ? M_FORCE : M_MOVE) && bu->ndirs > 0) {
             int r = soa_battle_move(bu->b, bu->sel, bu->nsel, bu->dirs, bu->ndirs, force);
             if (r >= 0) {
+                tut_event(bu->a, TUT_EV_BMOVE);
                 group_hex(bu, &bu->cx, &bu->cy);
                             if (r < bu->ndirs) set_status_battle(bu->a, "Moved as far as the moves allow.");
             }
@@ -419,6 +422,7 @@ static void unit_orders(bui *bu)
         break;
     }
     case O_ATTACK: {
+        tut_lesson(bu->a, TUT_ATTACK);
         if (!target_mode(bu, M_ATTACK)) break;
         int d = dir_to(x, y, bu->cx, bu->cy);
         if (!d) { set_status_battle(bu->a, "Attack a hex next to your units."); break; }
@@ -428,11 +432,18 @@ static void unit_orders(bui *bu)
         /* the units are in the enemy hex now: None (or Escape) backs out, 2 moves lost */
         int t = fe_choose_simple(bu->a, "Attack", types, cap + 1, 1);
         if (t < 0) t = 0;
-        report(bu, soa_battle_attack(bu->b, bu->sel, bu->nsel, d, t), NULL);
+        int ar = soa_battle_attack(bu->b, bu->sel, bu->nsel, d, t);
+        if (ar >= 0 && t > 0) tut_event(bu->a, TUT_EV_MELEE);
+        report(bu, ar, NULL);
         break;
     }
     case O_FIRE:
-        if (target_mode(bu, M_FIRE)) report(bu, soa_battle_fire(bu->b, bu->sel, bu->nsel, bu->cx, bu->cy), NULL);
+        tut_lesson(bu->a, TUT_FIRE);
+        if (target_mode(bu, M_FIRE)) {
+            int fr = soa_battle_fire(bu->b, bu->sel, bu->nsel, bu->cx, bu->cy);
+            if (fr >= 0) tut_event(bu->a, TUT_EV_FIRE);
+            report(bu, fr, NULL);
+        }
         break;
     case O_CAST: {
         char lab[13][40];
@@ -467,6 +478,7 @@ static void unit_orders(bui *bu)
 static void place_units(bui *bu)
 {
     soa_bpending p;
+    if (soa_battle_pending(bu->b, &p)) tut_lesson(bu->a, TUT_PLACE);
     while (!bu->a->quit && soa_battle_pending(bu->b, &p)) {
         bu->cx = p.box_x + 1; bu->cy = p.box_y + 1;
             fe_set_status(bu->a, "Select position of %s", p.name);
@@ -530,6 +542,7 @@ static int next_unit(bui *bu)
 static int battle_menu(bui *bu)
 {
     const char *opt[] = { "End Turn", "Next Unit", "Auto Move", "Status", "Battle Log", "Quit Battle", "Back" };
+    tut_lesson(bu->a, TUT_BMENU);
     int k = fe_choose_simple(bu->a, "BATTLE", opt, 7, 0);
     switch (k) {
     case 0: return 1;
@@ -585,7 +598,7 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
              s->bset.name[0][0] ? s->bset.name[0] : "the enemy");
     snprintf(head[1], sizeof head[1], "Lead the army yourself, or leave it to your commanders?");
     static const char *const how[] = { "Lead the army", "Let the commanders fight" };
-    int k = fe_choose(a, "BATTLE", head, 2, how, 2, 0);
+    int k = a->tutorial ? 0 : fe_choose(a, "BATTLE", head, 2, how, 2, 0);   /* a tutorial is led */
     if (k == 1) {
         soa_io quiet;
         memset(&quiet, 0, sizeof quiet);
@@ -605,6 +618,8 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
     soa_battle_info in;
     soa_battle_get_info(bu->b, &in);
     bu->cx = 12; bu->cy = 12;
+    refresh(bu);
+    tut_lesson(a, TUT_BATTLE);
     place_units(bu);                             /* turn 0: yours arrive before anyone moves */
     int my_turn = soa_battle_advance(bu->b);
     for (int i = 0; i < in.units; i++) {
@@ -628,6 +643,8 @@ int fe_battle(app *a, soa_state *s, const soa_data *d, soa_battle_result *res)
         soa_battle_get_info(bu->b, &in);
         if (end == 2 || in.ended) break;
         if (end == 1) {
+            tut_lesson(a, TUT_ENDTURN);
+            tut_event(a, TUT_EV_ENDTURN);
             my_turn = soa_battle_end_turn(bu->b);
             soa_battle_get_info(bu->b, &in);
             char t[32];

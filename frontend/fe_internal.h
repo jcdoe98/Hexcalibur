@@ -53,7 +53,7 @@ typedef struct app {
     int modern;                         /* the modern map instead of the classic one */
     int anim, anim_tick;                /* the modern map's water clock (tenths of a second); a tick redraw */
     int fx_full;                        /* the modern map's effects: 0 light (default), 1 full */
-    int tutorial;                       /* a tutorial game (frontend/tutorial.c): never saved */
+    int tutorial;                       /* a tutorial game (frontend/tutorial.c): never saved; the mission, 1 or 2 */
     int tut_step, tut_done;             /* its goal step (0-2, 3 done); set when the mission ends */
     unsigned tut_seen;                  /* lessons already shown (bit per TUT_*) */
     struct { int file, n, x, y, scheme; } scene[24];
@@ -66,8 +66,11 @@ typedef struct app {
 
 void fe_present(app *a);
 /* tutorial.c: Mission 1 (running a city) */
-enum { TUT_MAP, TUT_CITY, TUT_DEVELOP, TUT_CONSCRIPT, TUT_TAX, TUT_ARMY, TUT_END, TUT_CAMP, TUT_LESSONS };
-enum { TUT_EV_CONSCRIPT, TUT_EV_MAKE, TUT_EV_CAMP };
+enum { TUT_MAP, TUT_CITY, TUT_DEVELOP, TUT_CONSCRIPT, TUT_TAX, TUT_ARMY, TUT_END, TUT_CAMP,
+       TUT_BATTLE, TUT_PLACE, TUT_ORDERS, TUT_FIRE, TUT_ATTACK, TUT_BMENU, TUT_ENDTURN, TUT_LESSONS };
+enum { TUT_EV_CONSCRIPT, TUT_EV_MAKE, TUT_EV_CAMP,
+       TUT_EV_BMOVE, TUT_EV_FIRE, TUT_EV_MELEE, TUT_EV_ENDTURN };
+int  tut_mission2(app *a);             /* Mission 2: set up and fight the goblin battle; 1 if won */
 void tut_lesson(app *a, int id);       /* shows lesson id the first time (tutorial games only) */
 const char *tut_goal(const app *a);    /* the goal line for the bottom bar, or NULL */
 void tut_event(app *a, int ev);        /* the player did something the goal may need */

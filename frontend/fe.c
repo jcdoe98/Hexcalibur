@@ -1139,11 +1139,20 @@ int fe_run(const fe_platform *p)
         int k = fe_choose_simple(a, "", opt, n, 0);
         if (k < 0) continue;
         if (act[k] == 2) break;
-        if (act[k] == 3) {                     /* Mission 1: a fresh, unsaved game as a warrior, easy */
+        if (act[k] == 3) {                     /* a tutorial: a fresh, unsaved game as a warrior, easy */
+            static const char *const mis[] = { "Mission 1: Running a City", "Mission 2: A Field Battle" };
+            int m = fe_choose_simple(a, "TUTORIAL", mis, 2, 0);
+            if (m < 0) continue;
             soa_setup setup = { "Heir", 1, 1, 6, 1, a->p->seed };
             if (soa_new_game(a->s, a->d, &setup, err, sizeof err)) { fe_message(a, "ERROR", "%s", err); continue; }
-            a->tutorial = 1; a->tut_step = 0; a->tut_done = 0; a->tut_seen = 0;
-            play(a);
+            a->tutorial = m + 1; a->tut_step = 0; a->tut_done = 0; a->tut_seen = 0;
+            if (m == 0) play(a);
+            else {
+                a->in_game = 1;
+                tut_mission2(a);
+                a->in_game = 0;
+                a->tutorial = 0;
+            }
             continue;
         }
         if (act[k] == 0) {

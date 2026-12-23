@@ -98,6 +98,8 @@ The core reads **your own original game files** at runtime and contains no game 
 - Modern Map restarted (game menu: Modern Map / Classic Map; classic is the default)
   - ground textures from GAME/modern (tex_plain, tex_grass for forest, tex_earth for rough and hills, tex_top for
     mountain tops, with icy spikes and falling snow, tex_mud, tex_sand); mountains bare rock; thin cell outlines
+  - tex_plain = art repo desc33/tex_grass_t9_warm2.png (grass with dirt patches); tex_grass = desc33/tex_plain_t2_boost.png
+    (dense grassland), swapped 2026-12-22
   - fog: grey swirls that turn slowly, a soft cloud-like edge over explored ground; crinkly edges between ground types
   - sea: modern blues shaded by depth, foam along the coast, ripples that move (a 0.1 s tick on the world map, Mac and TV)
   - roads and rivers: the original's shapes, bent into long smooth curves (straight again near cities, so they
@@ -125,6 +127,9 @@ The core reads **your own original game files** at runtime and contains no game 
   easy/easy, standard units); a lesson box the first time each screen is reached; goal on the bottom bar:
   Conscript in Aladda, Make a unit, Camp; then MISSION COMPLETE and back to the title. Text:
   docs/tutorial/mission1_city_DRAFT.md
+- Tutorial Mission 2, a field battle: the standard army against Goblins (3 Spear-0, 2 Jav-0, box at 10,10; yours at 3,10) on HILLBRSH; lessons for
+  the battle map, placement, orders, fire, attack, the battle menu and turns; steps: move, fire, hand attack, end turn,
+  then win (Marginal Victory or better); the Lead/Commanders choice is skipped
 - Linux: docs/LINUX.md (untested)
 - decomp/ moved to a separate private repo (jcdoe98/Hexcalibur-decomp), removed from this
   repo's history; decomp/... paths in docs and comments refer to it
